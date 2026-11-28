@@ -358,6 +358,9 @@ public:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void locate (double seconds) { host.engine.locateSeconds (seconds); }
     double playhead() const { return host.engine.getPositionSeconds(); }
+    /** Where the playhead line is drawn: the position the 30 Hz timer saw. The engine keeps moving between that tick and the paint,
+        so drawing at the live position put the line outside the strip the timer repainted and left stray lines behind. */
+    double shownPlayhead() const noexcept { return drawnPlayhead; }
     void updateScrollBars();
     void repaintAll();
     void showError (const juce::String& title, const juce::String& message);
@@ -477,6 +480,7 @@ private:
     bool rebuildPending = false;
     int dropIndex = -1;
     int lastPlayheadX = -2000000;
+    double drawnPlayhead = 0.0;
     double lastScrollX = -1.0, lastPps = -1.0;
 
     void rebuildHeaders();

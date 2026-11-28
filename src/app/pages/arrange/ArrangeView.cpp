@@ -783,7 +783,7 @@ void Ruler::paint (juce::Graphics& g)
     }
 
     // playhead
-    const float px = geo.xFor (owner.playhead());
+    const float px = geo.xFor (owner.shownPlayhead());
     g.setColour (palette::accent);
     juce::Path ph;
     ph.addTriangle (px - 6.0f, (float) r.getBottom() - 10.0f, px + 6.0f, (float) r.getBottom() - 10.0f, px, (float) r.getBottom());
@@ -1497,7 +1497,7 @@ void TimelineCanvas::paint (juce::Graphics& g)
 
     // playhead
     g.setColour (e.isRecordingActive() ? palette::bad : palette::accent);
-    g.drawVerticalLine ((int) geo.xFor (owner.playhead()), 0.0f, (float) getHeight());
+    g.drawVerticalLine ((int) geo.xFor (owner.shownPlayhead()), 0.0f, (float) getHeight());
 }
 
 TimelineCanvas::Mode TimelineCanvas::modeAt (const juce::ValueTree& clip, juce::Point<float> p) const
@@ -2655,6 +2655,7 @@ void ArrangeView::refreshAllButtons()
 
 void ArrangeView::timerCallback()
 {
+    drawnPlayhead = playhead();   // the one position every playhead line is drawn at until the next tick
     if ((++allTick & 3) == 0) refreshAllButtons();
     for (auto* h : headers)
         h->tickMeter();
@@ -2674,7 +2675,7 @@ void ArrangeView::timerCallback()
     // Repainting every clip and waveform 30 times a second is heavy (macOS with a Retina screen above all), so only
     // repaint what moves: everything while recording (the take grows), the playhead's old and new position while
     // playing, and nothing while the playhead stands still.
-    const int x = (int) geo.xFor (playhead());
+    const int x = (int) geo.xFor (drawnPlayhead);
     const bool viewMoved = ! juce::exactlyEqual (geo.scrollX, lastScrollX) || ! juce::exactlyEqual (geo.pixelsPerSecond, lastPps);   // follow scrolled, or a zoom
     lastScrollX = geo.scrollX;
     lastPps = geo.pixelsPerSecond;
