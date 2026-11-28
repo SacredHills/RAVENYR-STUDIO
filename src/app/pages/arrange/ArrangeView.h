@@ -309,6 +309,7 @@ public:
     // ---- editing commands ----
     void addTrack();
     void importAudioDialog();
+    void importRawDialog (juce::File file = {});   // headerless audio data: encoding, byte order, channels, sample rate
     void deleteSelection();
     void splitAtPlayhead();
     void duplicateSelection();

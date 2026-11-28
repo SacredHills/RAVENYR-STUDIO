@@ -242,6 +242,7 @@ if(FF_BUILD_TESTS)
         tests/DrumTests.cpp
         tests/AmpRigTests.cpp
         tests/RoutingTests.cpp
+        tests/RawAudioTests.cpp
         tests/BuiltinPluginTests.cpp
         tests/MidiAutomationTests.cpp
         tests/PerfProbe.cpp)

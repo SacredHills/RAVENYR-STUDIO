@@ -705,7 +705,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
 {
     c.addArray ({ cmdNew, cmdOpen, cmdSave, cmdSaveAs, cmdReveal, cmdProject, cmdUndo, cmdRedo, cmdPlayStop, cmdReturnToZero, cmdBackToPlayStart,
                   cmdToggleClick, cmdTapTempo, cmdPracticeMetronome, cmdShortcuts, cmdAbout, cmdTunerWindow, cmdMetronomeWindow, cmdPlugins,
-                  cmdRecord, cmdLoop, cmdPunch, cmdAddTrack, cmdImport, cmdExport, cmdSplit, cmdDuplicate, cmdCombineMidi, cmdDelete,
+                  cmdRecord, cmdLoop, cmdPunch, cmdAddTrack, cmdImport, cmdImportRaw, cmdExport, cmdSplit, cmdDuplicate, cmdCombineMidi, cmdDelete,
                   cmdCopy, cmdCut, cmdPaste, cmdSelectAll, cmdAddMarker, cmdZoomIn, cmdZoomOut, cmdZoomFit });
     for (int i = 0; i < numSections; ++i)
         c.add (cmdSectionBase + i);
@@ -750,6 +750,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case cmdLoop: info.setInfo ("Loop", "Toggle the loop range", "Transport", 0); info.setTicked ((bool) doc->transport()[project::ids::loopEnabled]); info.addDefaultKeypress ('l', 0); break;
         case cmdPunch: info.setInfo ("Punch In/Out", "Record only inside the loop range", "Transport", 0); info.setTicked ((bool) doc->transport()[project::ids::punchEnabled]); info.addDefaultKeypress ('p', 0); break;
         case cmdAddTrack: info.setInfo ("Add Track", "Add an audio track", "Track", 0); info.addDefaultKeypress ('t', cmd); break;
+        case cmdImportRaw: info.setInfo ("Import Raw Audio Data...", "Open a headerless audio file (.sac, .raw, .pcm ...): choose its encoding, byte order, channels and sample rate", "Track", 0); break;
         case cmdImport: info.setInfo ("Import Audio / MIDI...", "Import audio files at the playhead, or a MIDI file as instrument tracks", "Track", 0); info.addDefaultKeypress ('i', cmd); break;
         case cmdExport: info.setInfo ("Export Audio...", "Export the mix or stems", "File", 0); info.addDefaultKeypress ('e', cmd); break;
         case cmdSplit: info.setInfo ("Split at Playhead", "Split clips at the playhead", "Edit", 0); info.setActive (currentSection == 0); info.addDefaultKeypress ('s', 0); break;
@@ -816,6 +817,7 @@ bool MainComponent::perform (const InvocationInfo& info)
         case cmdPunch: transport->togglePunch(); return true;
         case cmdAddTrack: showSection (0); studioPage->arrange.addTrack(); return true;
         case cmdImport: showSection (0); studioPage->arrange.importAudioDialog(); return true;
+        case cmdImportRaw: showSection (0); studioPage->arrange.importRawDialog(); return true;
         case cmdExport: ExportDialog::show (this, *doc, *session, host, settings); return true;
         case cmdSplit: studioPage->arrange.splitAtPlayhead(); return true;
         case cmdDuplicate: studioPage->arrange.duplicateSelection(); return true;
@@ -921,6 +923,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
         case 2:
             m.addCommandItem (cm, cmdAddTrack);
             m.addCommandItem (cm, cmdImport);
+            m.addCommandItem (cm, cmdImportRaw);
             m.addSeparator();
             m.addCommandItem (cm, cmdPlugins);
             m.addSeparator();

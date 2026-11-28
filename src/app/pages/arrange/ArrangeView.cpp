@@ -1,4 +1,5 @@
 #include "ArrangeView.h"
+#include "core/RawAudio.h"
 #include "core/MidiClip.h"
 
 namespace ff
@@ -1055,6 +1056,7 @@ void Ruler::mouseMove (const juce::MouseEvent& e)
 
 void Ruler::mouseDrag (const juce::MouseEvent& e)
 {
+    if ((tempoDrag.isValid() || tempoDragBase) && ! e.mods.isLeftButtonDown()) { tempoDrag = {}; tempoDragBase = false; return; }   // a stale grab
     if (tempoDrag.isValid() || tempoDragBase)
     {
         // like the automation points: a click on a point does not move it, only a drag does, and it moves from where it was grabbed
@@ -1133,6 +1135,11 @@ void Ruler::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (tempoArea().getHeight() > 20 && tempoArea().contains (e.getPosition()))
     {
+        // the second press of a double-click is still down when the dialog (or a new point) takes over, so its mouse-up never comes
+        // here: the point must not stay "grabbed", or the next mouse movement would drag it
+        tempoDrag = {};
+        tempoDragBase = false;
+        tempoMoved = false;
         bool isBase = false;
         auto ch = tempoAt (e.getPosition(), isBase);
         if (ch.isValid() || isBase) { editTempo (ch, ch.isValid() ? (double) ch[pids::beat] : 0.0, isBase); return; }
@@ -3314,15 +3321,102 @@ void ArrangeView::exportMidi (juce::ValueTree item)
 void ArrangeView::importAudioDialog()
 {
     chooser = std::make_unique<juce::FileChooser> ("Import audio", juce::File::getSpecialLocation (juce::File::userMusicDirectory),
-                                                   "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.mid;*.midi");
+                                                   "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.mid;*.midi;*.sac;*.raw;*.pcm;*.dat;*.bin");
     juce::Component::SafePointer<ArrangeView> safe (this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::canSelectMultipleItems,
                           [safe] (const juce::FileChooser& fc) {
                               if (safe == nullptr || fc.getResults().isEmpty()) return;
+                              for (const auto& f : fc.getResults())   // headerless data: it has to be told how to be read
+                                  if (f.hasFileExtension ("sac;raw;pcm;dat;bin")) { safe->importRawDialog (f); return; }
                               const auto r = safe->session.importFiles (fc.getResults(), safe->session.primaryTrack(), safe->playhead());
                               if (r.failed()) safe->showError ("Import problem", r.getErrorMessage());
                           });
+}
+
+/** Raw audio data (.sac, .raw, .pcm ...): a file of nothing but samples. The encoding, byte order, channels and sample rate are
+    asked for, the data is decoded, and it comes in as ordinary audio (one track per channel when there are more than two). */
+void ArrangeView::importRawDialog (juce::File file)
+{
+    juce::Component::SafePointer<ArrangeView> safe (this);
+    if (! file.existsAsFile())
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Import raw audio data", juce::File::getSpecialLocation (juce::File::userMusicDirectory), "*");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc) {
+            if (safe != nullptr && fc.getResult().existsAsFile()) safe->importRawDialog (fc.getResult());
+        });
+        return;
+    }
+    auto* w = new juce::AlertWindow ("Import raw audio data",
+                                     file.getFileName() + "  (" + juce::File::descriptionOfSizeInBytes (file.getSize()) + ")\n\n"
+                                     "A raw file has no header, so say how its samples are stored.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    juce::StringArray encs, chans { "1 (mono)", "2 (stereo, interleaved)" };
+    for (auto e : rawaudio::allEncodings) encs.add (rawaudio::encodingName (e));
+    for (int c = 3; c <= 8; ++c) chans.add (juce::String (c) + " (one track per channel)");
+    w->addComboBox ("enc", encs, "Encoding");
+    w->addComboBox ("order", { "Little-endian (Intel / Windows)", "Big-endian (Motorola / network)" }, "Byte order");
+    w->addComboBox ("ch", chans, "Channels");
+    w->addTextEditor ("rate", juce::String (settings.getIntValue ("rawRate", 44100)), "Sample rate (Hz)");
+    w->addTextEditor ("skip", juce::String (settings.getIntValue ("rawSkip", 0)), "Skip bytes at the start (a header)");
+    w->getComboBoxComponent ("enc")->setSelectedItemIndex (juce::jlimit (0, encs.size() - 1, settings.getIntValue ("rawEnc", 0)), juce::dontSendNotification);
+    w->getComboBoxComponent ("order")->setSelectedItemIndex (juce::jlimit (0, 1, settings.getIntValue ("rawOrder", 0)), juce::dontSendNotification);
+    w->getComboBoxComponent ("ch")->setSelectedItemIndex (juce::jlimit (0, chans.size() - 1, settings.getIntValue ("rawCh", 1)), juce::dontSendNotification);
+    w->addButton ("Import", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w, file] (int r) {
+        if (r != 1 || safe == nullptr) return;
+        const int encIdx = w->getComboBoxComponent ("enc")->getSelectedItemIndex();
+        const int orderIdx = w->getComboBoxComponent ("order")->getSelectedItemIndex();
+        const int chIdx = w->getComboBoxComponent ("ch")->getSelectedItemIndex();
+        const int rate = juce::jlimit (1000, 768000, w->getTextEditorContents ("rate").getIntValue());
+        const juce::int64 skip = std::max<juce::int64> (0, w->getTextEditorContents ("skip").getLargeIntValue());
+        auto& st = safe->settings;
+        st.setValue ("rawEnc", encIdx); st.setValue ("rawOrder", orderIdx); st.setValue ("rawCh", chIdx); st.setValue ("rawRate", rate); st.setValue ("rawSkip", (int) skip);
+        st.saveIfNeeded();
+
+        rawaudio::Format f;
+        f.encoding = rawaudio::allEncodings[juce::jlimit (0, (int) std::size (rawaudio::allEncodings) - 1, encIdx)];
+        f.order = orderIdx == 1 ? rawaudio::ByteOrder::big : rawaudio::ByteOrder::little;
+        f.channels = chIdx + 1;
+        f.sampleRate = rate;
+        f.skipBytes = skip;
+        if (file.getSize() > 1500LL * 1024 * 1024) { safe->showError ("Import raw audio data", "That file is too large to import (over 1.5 GB)."); return; }
+        juce::MemoryBlock mb;
+        if (! file.loadFileAsData (mb)) { safe->showError ("Import raw audio data", "Could not read " + file.getFileName() + "."); return; }
+        const auto buf = rawaudio::decode (static_cast<const uint8_t*> (mb.getData()), (juce::int64) mb.getSize(), f);
+        if (buf.getNumSamples() < 1)
+        {
+            safe->showError ("Import raw audio data", "There is no audio to read with those settings (the file is shorter than one sample frame after skipping "
+                                                      + juce::String (skip) + " bytes).");
+            return;
+        }
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("RavenyrRaw");
+        dir.createDirectory();
+        const auto base = juce::File::createLegalFileName (file.getFileNameWithoutExtension());
+        juce::Array<juce::File> made;
+        const int groups = f.channels > 2 ? f.channels : 1;   // more than two channels: one mono file per channel
+        for (int gi = 0; gi < groups; ++gi)
+        {
+            const int nch = f.channels > 2 ? 1 : f.channels;
+            juce::AudioBuffer<float> part (nch, buf.getNumSamples());
+            for (int c = 0; c < nch; ++c) part.copyFrom (c, 0, buf, f.channels > 2 ? gi : c, 0, buf.getNumSamples());
+            auto out = dir.getChildFile (groups > 1 ? base + " ch" + juce::String (gi + 1) + ".wav" : base + ".wav");
+            out.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> os (out.createOutputStream());
+            if (os == nullptr) { safe->showError ("Import raw audio data", "Could not write a temporary file."); return; }
+            auto opts = juce::AudioFormatWriterOptions().withSampleRate (f.sampleRate).withNumChannels (nch).withBitsPerSample (24);
+            auto writer = wav.createWriterFor (os, opts);
+            if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (part, 0, part.getNumSamples()))
+            { safe->showError ("Import raw audio data", "Could not convert the data."); return; }
+            writer.reset();
+            made.add (out);
+        }
+        const auto res = safe->session.importFiles (made, safe->session.primaryTrack(), safe->playhead());
+        for (auto& m : made) m.deleteFile();
+        if (res.failed()) safe->showError ("Import raw audio data", res.getErrorMessage());
+    }), true);
 }
 
 void ArrangeView::deleteSelection()
