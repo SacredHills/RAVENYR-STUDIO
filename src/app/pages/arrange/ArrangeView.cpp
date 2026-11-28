@@ -1186,6 +1186,14 @@ const std::vector<midiclip::Note>& TimelineCanvas::cachedNotes (const juce::Valu
     return e.second;
 }
 
+// The clip volume line: +12 dB at the top of the waveform area, -36 dB at the bottom (0 dB a quarter of the way down).
+static constexpr float gainLineMaxDb = 12.0f, gainLineMinDb = -36.0f;
+static juce::Rectangle<float> clipWaveRect (juce::Rectangle<float> clipRect) { return clipRect.withTrimmedTop (16.0f).reduced (0.0f, 2.0f); }
+static float gainToY (float db, juce::Rectangle<float> wave)
+{
+    return wave.getY() + wave.getHeight() * (gainLineMaxDb - juce::jlimit (gainLineMinDb, gainLineMaxDb, db)) / (gainLineMaxDb - gainLineMinDb);
+}
+
 void TimelineCanvas::drawClip (juce::Graphics& g, const juce::ValueTree& clip, juce::Rectangle<float> r, juce::Colour colour,
                                bool selected)
 {
@@ -1305,6 +1313,29 @@ void TimelineCanvas::drawClip (juce::Graphics& g, const juce::ValueTree& clip, j
             const float k = clipGain * fade * half;
             g.drawVerticalLine (x, mid - juce::jmin (half, hi * k), mid - juce::jmax (-half, lo * k) + 1.0f);
         }
+    }
+
+    // volume line (audio clips): shown when the clip is selected, hovered or has gain applied
+    if (wave.getHeight() > 12.0f && (selected || gainHover == clip || std::abs (prop (clip, ids::gainDb)) > 0.05))
+    {
+        const float db = (float) prop (clip, ids::gainDb);
+        const float y = gainToY (db, wave);
+        const bool active = gainHover == clip || (mode == Mode::gain && anchor == clip);
+        g.saveState();
+        g.reduceClipRegion (r.toNearestInt());
+        g.setColour (juce::Colour (0xffffc247).withAlpha (active ? 1.0f : 0.65f));
+        g.fillRect (r.getX(), y - (active ? 1.0f : 0.5f), r.getWidth(), active ? 2.0f : 1.0f);
+        if (active)
+        {
+            const auto label = juce::String (db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB";
+            const auto tb = juce::Rectangle<float> (juce::jmax (r.getX(), 0.0f) + 6.0f, juce::jlimit (wave.getY(), wave.getBottom() - 16.0f, y - 18.0f), 56.0f, 15.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.75f));
+            g.fillRoundedRectangle (tb, 3.0f);
+            g.setColour (juce::Colour (0xffffc247));
+            g.setFont (uiFont (11.0f, true));
+            g.drawText (label, tb.toNearestInt(), juce::Justification::centred);
+        }
+        g.restoreState();
     }
 
     // fades
@@ -1521,6 +1552,11 @@ TimelineCanvas::Mode TimelineCanvas::modeAt (const juce::ValueTree& clip, juce::
     const float edge = juce::jmin (6.0f, (x1 - x0) * 0.25f);
     if (p.x < x0 + edge) return Mode::trimLeft;
     if (p.x > x1 - edge) return Mode::trimRight;
+    if (! midiclip::isMidiClip (clip) && p.y > top + 16.0f)
+    {
+        const auto wave = clipWaveRect ({ x0, top, x1 - x0, (float) owner.geo.heightOf (i) - 7.0f });
+        if (wave.getHeight() > 12.0f && std::abs (p.y - gainToY ((float) prop (clip, ids::gainDb), wave)) < 4.0f) return Mode::gain;
+    }
     return Mode::move;
 }
 
@@ -1626,8 +1662,15 @@ void TimelineCanvas::mouseDown (const juce::MouseEvent& e)
         if (sel.contains (clip)) edited.addIfNotAlreadyThere (c);
     for (auto& c : (mode == Mode::move ? sel : edited))
         originals.push_back ({ c, prop (c, ids::start), prop (c, ids::length), prop (c, ids::offset), prop (c, ids::fadeIn),
-                               prop (c, ids::fadeOut), owner.doc.tracks().indexOf (c.getParent()) });
-    const char* names[] = { "", "Move clip", "Trim clip", "Trim clip", "Fade in", "Fade out", "" };
+                               prop (c, ids::fadeOut), owner.doc.tracks().indexOf (c.getParent()), prop (c, ids::gainDb) });
+    if (mode == Mode::gain)
+    {
+        const int ti = owner.doc.tracks().indexOf (clip.getParent());
+        const float x0 = owner.geo.xFor (prop (clip, ids::start)), x1 = owner.geo.xFor (clipEnd (clip));
+        const auto wave = clipWaveRect ({ x0, (float) (owner.geo.topOf (ti) - owner.geo.scrollY) + 3.0f, x1 - x0, (float) owner.geo.heightOf (ti) - 7.0f });
+        gainPxPerDb = juce::jmax (1.0f, wave.getHeight() / (gainLineMaxDb - gainLineMinDb));
+    }
+    const char* names[] = { "", "Move clip", "Trim clip", "Trim clip", "Fade in", "Fade out", "", "Clip volume" };
     owner.doc.undo().beginNewTransaction (names[(int) mode]);
     owner.repaintAll();
 }
@@ -1760,6 +1803,17 @@ void TimelineCanvas::mouseDrag (const juce::MouseEvent& e)
             for (auto& o : originals)
                 doc.set (o.clip, ids::fadeOut, juce::jlimit (0.0, o.length - o.fadeIn, o.fadeOut - dt));
             break;
+        case Mode::gain:
+        {
+            const double ddb = -(double) (e.y - e.getMouseDownY()) / gainPxPerDb;
+            for (auto& o : originals)
+            {
+                double db = juce::jlimit ((double) gainLineMinDb, (double) gainLineMaxDb, o.gainDb + ddb);
+                if (snapOn && std::abs (db) < 0.4) db = 0.0;
+                doc.set (o.clip, ids::gainDb, db);
+            }
+            break;
+        }
         case Mode::none:
         case Mode::marquee: break;
     }
@@ -1831,6 +1885,10 @@ void TimelineCanvas::mouseMove (const juce::MouseEvent& e)
     }
     if (sliceX >= 0.0f) { sliceX = -1.0f; repaint(); }
     auto newCursor = juce::MouseCursor::NormalCursor;
+    {
+        auto hov = clip.isValid() && modeAt (clip, e.position) == Mode::gain ? clip : juce::ValueTree();
+        if (hov != gainHover) { gainHover = hov; repaint(); }
+    }
     if (clip.isValid())
     {
         switch (modeAt (clip, e.position))
@@ -1839,6 +1897,7 @@ void TimelineCanvas::mouseMove (const juce::MouseEvent& e)
             case Mode::trimRight: newCursor = juce::MouseCursor::LeftRightResizeCursor; break;
             case Mode::fadeIn:
             case Mode::fadeOut: newCursor = juce::MouseCursor::CrosshairCursor; break;
+            case Mode::gain: newCursor = juce::MouseCursor::UpDownResizeCursor; break;
             case Mode::move: newCursor = juce::MouseCursor::DraggingHandCursor; break;
             case Mode::none:
             case Mode::marquee: break;
@@ -2080,7 +2139,16 @@ void TimelineCanvas::autoMouseDrag (const juce::MouseEvent& e)
 void TimelineCanvas::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (! owner.automationMode() && ! owner.sliceMode())
+    {
+        if (auto c = clipAt (owner, e.position); c.isValid() && ! midiclip::isMidiClip (c) && modeAt (c, e.position) == Mode::gain)
+        {
+            owner.doc.undo().beginNewTransaction ("Reset clip volume");
+            owner.doc.set (c, ids::gainDb, 0.0);
+            owner.repaintAll();
+            return;
+        }
         if (auto c = clipAt (owner, e.position); midiclip::isMidiClip (c)) { owner.openMidiEditor (c); return; }
+    }
     if (owner.automationMode())
     {
         autoSuppressDrag = true;   // the second press of a double-click never drags a point

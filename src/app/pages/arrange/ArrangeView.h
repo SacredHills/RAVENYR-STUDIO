@@ -155,15 +155,17 @@ public:
 
 private:
     ArrangeView& owner;
-    enum class Mode { none, move, trimLeft, trimRight, fadeIn, fadeOut, marquee };
+    enum class Mode { none, move, trimLeft, trimRight, fadeIn, fadeOut, marquee, gain };
     juce::Rectangle<int> marqueeRect;
     double marqueeStartTime = 0.0;   // where the rectangle started, in content coordinates (it stays put while the view scrolls)
     int marqueeStartY = 0;
     float sliceX = -1.0f;   // slice tool: where the cut would go (hover)
-    void mouseExit (const juce::MouseEvent&) override { sliceX = -1.0f; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { sliceX = -1.0f; gainHover = {}; repaint(); }
     bool keyPressed (const juce::KeyPress& k) override;
-    struct Orig { juce::ValueTree clip; double start, length, offset, fadeIn, fadeOut; int track; };
+    struct Orig { juce::ValueTree clip; double start, length, offset, fadeIn, fadeOut; int track; double gainDb = 0.0; };
     Mode mode = Mode::none;
+    float gainPxPerDb = 1.0f;          // volume line drag: pixels per dB
+    juce::ValueTree gainHover;         // the clip whose volume line the pointer is on
     std::vector<Orig> originals;
     juce::ValueTree anchor;
     int trackDelta = 0;
