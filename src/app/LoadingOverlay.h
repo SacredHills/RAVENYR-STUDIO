@@ -47,7 +47,7 @@ public:
         if (auto* p = getPeer()) p->performAnyPendingRepaintsNow();
     }
 
-    void setCurrent (const juce::String& what) { current = what; }
+    void setCurrent (const juce::String& what) { current = what; currentSince = juce::Time::getMillisecondCounter(); }
 
     void paint (juce::Graphics& g) override
     {
@@ -72,19 +72,22 @@ public:
         g.setColour (palette::textDim);
         g.setFont (uiFont (12.5f));
         const int total = juce::jmax (peak, 1), done = juce::jmax (0, peak - items.size());
-        g.drawText (peak > 0 ? juce::String (done) + " of " + juce::String (total) + " loaded" : juce::String ("Getting ready..."),
+        const auto elapsed = (juce::Time::getMillisecondCounter() - shownAt) / 1000;
+        g.drawText ((peak > 0 ? juce::String (done) + " of " + juce::String (total) + " loaded" : juce::String ("Getting ready..."))
+                        + "   -   " + juce::String (elapsed) + " s so far",
                     r.removeFromTop (18), juce::Justification::centredLeft, true);
         if (current.isNotEmpty())
         {
             g.setColour (palette::text);
-            g.drawText ("Now: " + current, r.removeFromTop (18), juce::Justification::centredLeft, true);
+            const auto secs = (juce::Time::getMillisecondCounter() - currentSince) / 1000;
+            g.drawText ("Now: " + current + (secs >= 2 ? "  (" + juce::String (secs) + " s)" : juce::String()), r.removeFromTop (18), juce::Justification::centredLeft, true);
         }
         g.setColour (palette::textDim);
         for (int i = 0; i < juce::jmin (4, items.size()); ++i)
             g.drawText ("- " + items[i], r.removeFromTop (18), juce::Justification::centredLeft, true);
         if (items.size() > 4) g.drawText ("and " + juce::String (items.size() - 4) + " more", r.removeFromTop (18), juce::Justification::centredLeft, true);
         g.setFont (uiFont (11.5f));
-        g.drawText ("Big plugins can pause the window for a moment while they load. That is normal - please wait.",
+        g.drawText ("The window can freeze while a big plugin starts (its time counter jumps when it is back). Still loading = not crashed.",
                     juce::Rectangle<int> (card.getX() + 22, card.getBottom() - 32, card.getWidth() - 44 - 80, 18), juce::Justification::centredLeft, true);
     }
 
@@ -103,7 +106,7 @@ private:
     juce::StringArray items;
     juce::TextButton hide;
     int peak = 0, quiet = 0;
-    juce::uint32 shownAt = 0;
+    juce::uint32 shownAt = 0, currentSince = 0;
 
     void update()
     {
