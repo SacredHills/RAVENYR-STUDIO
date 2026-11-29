@@ -438,11 +438,14 @@ void RigBank::loadInstrument (const juce::String& key)
     e.status.loading = true;
     const auto [sr, bs] = engineFormat (engine);
     std::weak_ptr<bool> token = alive;
-    host->createAsync (e.loadedDesc, sr, bs, [this, token, key, gen] (std::unique_ptr<juce::AudioPluginInstance> inst, juce::String err) {
+    const double queuedAt = juce::Time::getMillisecondCounterHiRes();
+    host->createAsync (e.loadedDesc, sr, bs, [this, token, key, gen, queuedAt] (std::unique_ptr<juce::AudioPluginInstance> inst, juce::String err) {
         if (token.expired()) return;
         auto it = instruments.find (key);
         if (it == instruments.end() || it->second.generation != gen) return;
         auto& en = it->second;
+        juce::Logger::writeToLog ("Instrument \"" + en.status.name + "\": created after " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - queuedAt))
+                                  + " ms (includes waiting for the ones before it)");
         if (inst == nullptr)
         {
             en.status.loading = false;
@@ -453,11 +456,12 @@ void RigBank::loadInstrument (const juce::String& key)
         const auto [r0, b0] = engineFormat (engine);
         const double rate0 = en.slot->getPreparedRate() > 0 ? en.slot->getPreparedRate() : r0;
         prepareAsync (std::move (inst), en.node[rig::ids::state].toString(), rate0, juce::jmax (b0, 512), false, en.slot->auxOutputs.load(),
-                      [this, key, gen] (std::unique_ptr<juce::AudioPluginInstance> ready) {
+                      [this, key, gen, queuedAt] (std::unique_ptr<juce::AudioPluginInstance> ready) {
             auto it2 = instruments.find (key);
             if (it2 == instruments.end() || it2->second.generation != gen) return;
             auto& en2 = it2->second;
             en2.status.loading = false;
+            const double beforePrep = juce::Time::getMillisecondCounterHiRes();
             const auto [r, b] = engineFormat (engine);
             std::shared_ptr<juce::AudioPluginInstance> old;
             {
@@ -467,6 +471,8 @@ void RigBank::loadInstrument (const juce::String& key)
                 old = en2.slot->setPlugin (std::shared_ptr<juce::AudioPluginInstance> (ready.release()));
             }
             en2.status.loaded = true;
+            juce::Logger::writeToLog ("Instrument \"" + en2.status.name + "\": ready after " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - queuedAt))
+                                      + " ms in total (starting it up took " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - beforePrep)) + " ms)");
             if (old != nullptr && onPluginRemoved) onPluginRemoved (old.get());
             releasePlugin (std::move (old));
             notifyStatus();
@@ -599,7 +605,10 @@ void RigBank::prepareAsync (std::unique_ptr<juce::AudioPluginInstance> inst, juc
     std::weak_ptr<bool> token = alive;
     ++prepJobs;
     pluginPrep.addJob ([this, holder, token, state = std::move (state), rate, block, sidechain, aux, then = std::move (then)] {
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
         restorePluginState (**holder, state);
+        if (state.isNotEmpty())
+            juce::Logger::writeToLog ("Plugin \"" + (*holder)->getName() + "\": settings restored in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0)) + " ms");
         {
             const std::lock_guard<std::mutex> lk (readyMutex);
             readyQueue.push_back ([holder, then] { then (std::move (*holder)); });
