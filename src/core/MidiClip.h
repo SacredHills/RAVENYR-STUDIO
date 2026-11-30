@@ -12,7 +12,7 @@
 namespace ff::midiclip
 {
 #define FF_MC_ID(n) inline const juce::Identifier n { #n };
-FF_MC_ID (midi) FF_MC_ID (MIDI) FF_MC_ID (notes) FF_MC_ID (sustain) FF_MC_ID (channel) FF_MC_ID (INSTRUMENT)
+FF_MC_ID (midi) FF_MC_ID (MIDI) FF_MC_ID (notes) FF_MC_ID (sustain) FF_MC_ID (channel) FF_MC_ID (followTempo) FF_MC_ID (INSTRUMENT)
 #undef FF_MC_ID
 
 struct Note { double start = 0.0, length = 0.0; int pitch = 60; int velocity = 100; };

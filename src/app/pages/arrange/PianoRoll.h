@@ -59,7 +59,7 @@ private:
     int velTip = -1;                 // velocity drag: value shown by the cursor
     juce::Point<float> velTipPos;
 
-    juce::TextButton drawButton { "Draw" }, quantizeButton { "Quantize" }, humanizeButton { "Humanize" }, zoomIn { "+" }, zoomOut { "-" }, fitButton { "Fit" }, followButton { "Follow" };
+    juce::TextButton drawButton { "Draw" }, quantizeButton { "Quantize" }, humanizeButton { "Humanize" }, zoomIn { "+" }, zoomOut { "-" }, fitButton { "Fit" }, followButton { "Follow" }, matchButton { "Match tempo" };
     juce::ComboBox gridBox, lengthBox;
     juce::Label gridLabel, lengthLabel, info;
 

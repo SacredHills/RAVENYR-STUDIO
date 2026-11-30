@@ -193,7 +193,7 @@ void ProjectDocument::setTempo (double bpm)
     for (auto t : tracks())
         for (auto c : t)
         {
-            if (! c.hasType (timeline::ids::CLIP) || ! midiclip::isMidiClip (c)) continue;
+            if (! c.hasType (timeline::ids::CLIP) || ! midiclip::isMidiClip (c) || ! (bool) c.getProperty (midiclip::followTempo, true)) continue;   // "Match tempo" off in the MIDI editor: it keeps its time
             auto notes = midiclip::notesOf (c);
             auto pedal = midiclip::pedalOf (c);
             for (auto& n : notes) { n.start *= k; n.length *= k; }
