@@ -420,7 +420,8 @@ void RigBank::syncInstruments (bool& changed)
         e.slot->bypassed = (bool) n[rig::ids::bypass];
         const int aux = juce::jlimit (0, 15, (int) n[rig::ids::auxOutputs]);
         e.slot->auxOutputs = aux;
-        if (e.loadedDesc != n[rig::ids::desc].toString() || e.loadedAux != aux) loadInstrument (id);
+        if (e.loadedDesc != n[rig::ids::desc].toString()) loadInstrument (id);
+        else if (e.loadedAux != aux) changeInstrumentOutputs (id);
     }
 }
 
@@ -479,6 +480,32 @@ void RigBank::loadInstrument (const juce::String& key)
             if (onRigsChanged) onRigsChanged();   // latency may have changed
         });
     });
+}
+
+void RigBank::changeInstrumentOutputs (const juce::String& key)
+{
+    auto& e = instruments[key];
+    auto p = e.slot->getPlugin();
+    // still loading (or failed): the load in progress / a fresh one picks up the new outputs
+    if (p == nullptr || e.status.loading) { loadInstrument (key); return; }
+    e.loadedAux = e.slot->auxOutputs.load();
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    const auto [r, b] = engineFormat (engine);
+    {
+        const juce::ScopedLock lk (lock);
+        // Reloading the plugin would make it load all its settings and samples again (minutes for a big drum
+        // sampler). Instead: hold its processing (the audio thread skips a suspended plugin), switch the buses
+        // while it is deactivated, start it again.
+        p->suspendProcessing (true);
+        forgetPreparedFormat (*p);
+        preparePlugin (*p, e.slot->getPreparedRate() > 0 ? e.slot->getPreparedRate() : r, juce::jmax (b, 512), false, e.slot->auxOutputs.load());
+        e.status.latency = p->getLatencySamples();
+        p->suspendProcessing (false);
+    }
+    juce::Logger::writeToLog ("Instrument \"" + e.status.name + "\": " + juce::String (e.loadedAux) + " extra outputs switched on in "
+                              + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0)) + " ms (no reload)");
+    notifyStatus();
+    if (onRigsChanged) onRigsChanged();   // the graph routes the new outputs
 }
 
 std::shared_ptr<InstrumentSlot> RigBank::instrumentForTrack (const juce::String& id) const

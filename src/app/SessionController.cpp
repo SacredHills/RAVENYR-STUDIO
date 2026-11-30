@@ -1105,7 +1105,7 @@ void SessionController::instrumentOutputsToTracks (juce::ValueTree track)
         if (onError) onError ("Instrument outputs", "That would be more than " + juce::String (maxTracks) + " tracks.");
         return;
     }
-    rigBank->captureAllPluginStates();   // the instrument is reloaded with its outputs on: keep its settings
+    // (the running instrument switches the outputs on itself: no reload, so its settings and samples stay loaded)
     const auto id = track[ids::id].toString();
     doc.undo().beginNewTransaction ("Instrument outputs to tracks");
     // existing output tracks of this instrument are replaced
@@ -1132,10 +1132,7 @@ void SessionController::removeInstrumentOutputTracks (juce::ValueTree track)
     for (int i = tracks.getNumChildren(); --i >= 0;)
         if (tracks.getChild (i)[ids::instrSource].toString() == id) tracks.removeChild (i, &doc.undo());
     if (auto in = track.getChildWithName (midiclip::INSTRUMENT); in.isValid() && (int) in[rig::ids::auxOutputs] != 0)
-    {
-        rigBank->captureAllPluginStates();
         in.setProperty (rig::ids::auxOutputs, 0, &doc.undo());
-    }
 }
 
 void SessionController::showInstrumentContextMenu (juce::ValueTree track, juce::Component* target)

@@ -335,6 +335,12 @@ void runPluginStereo (juce::AudioPluginInstance& p, juce::AudioBuffer<float>& sc
     else if (outs == 1) { std::copy (chans[0], chans[0] + n, L); std::copy (chans[0], chans[0] + n, R); }
 }
 
+void forgetPreparedFormat (juce::AudioPluginInstance& p)
+{
+    const std::lock_guard<std::mutex> lock (registryMutex);
+    if (auto it = registry().find (&p); it != registry().end()) { it->second.preparedRate = 0.0; it->second.preparedBlock = 0; }
+}
+
 void preparePlugin (juce::AudioPluginInstance& p, double sampleRate, int blockSize, bool allowSidechain, int auxOutputs)
 {
     p.setPlayHead (&transportPlayHead());   // plugins read the host's transport (playing, tempo, position) from here

@@ -229,6 +229,28 @@ public:
             expectWithinAbsoluteError (mixOnce (*g, m, src), 0.2f, 1.0e-4f);   // muting the bus silences just that output
         }
 
+        beginTest ("an instrument's extra outputs switch on in the running plugin, without reloading it");
+        {
+            // a hosted (registered) instrument already running at this format: preparePlugin leaves it alone, so a
+            // change of outputs needs forgetPreparedFormat - then the same instance switches its second output on
+            auto plug = std::make_shared<TwoOutPlugin>();
+            fx::registerPluginInstance (plug.get(), "TwoOut", "test");
+            fx::preparePlugin (*plug, 48000.0, 256, false, 0);
+            expect (! plug->getBus (false, 1)->isEnabled());
+            fx::preparePlugin (*plug, 48000.0, 256, false, 1);
+            expect (! plug->getBus (false, 1)->isEnabled(), "same format: the running plugin is left alone");
+            plug->suspendProcessing (true);
+            fx::forgetPreparedFormat (*plug);
+            fx::preparePlugin (*plug, 48000.0, 256, false, 1);
+            plug->suspendProcessing (false);
+            expect (plug->getBus (false, 1)->isEnabled(), "the same instance now has its second output on");
+            expectEquals (plug->getTotalNumOutputChannels(), 4);
+            fx::forgetPreparedFormat (*plug);
+            fx::preparePlugin (*plug, 48000.0, 256, false, 0);
+            expect (! plug->getBus (false, 1)->isEnabled(), "and off again");
+            fx::unregisterPluginInstance (plug.get());
+        }
+
         beginTest ("plugins see the host transport");
         {
             auto plug = std::make_shared<DuckPlugin>();
