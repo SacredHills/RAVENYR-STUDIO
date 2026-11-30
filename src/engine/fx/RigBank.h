@@ -138,6 +138,8 @@ private:
     };
     std::map<juce::String, InstrumentEntry> instruments;
     void loadInstrument (const juce::String& key);
+    /** Only the instrument's extra outputs changed: switch them on / off in the running plugin (no reload). */
+    void changeInstrumentOutputs (const juce::String& key);
     void syncInstruments (bool& changed);
     void syncInserts (InsertEntry&);
     void loadInsert (InsertEntry&, int physical);
