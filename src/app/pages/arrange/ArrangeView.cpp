@@ -1402,6 +1402,14 @@ void TimelineCanvas::paint (juce::Graphics& g)
         const double beat = geo.beatSecAt (b, 1) - geo.barSecAt (b);
         g.setColour (palette::outline.withAlpha (0.7f));
         g.drawVerticalLine ((int) geo.xFor (geo.barSecAt (b)), 0.0f, (float) getHeight());
+        // the snap grid: lines at every snap step that is finer than a beat (and wide enough to tell apart)
+        if (geo.snapBeats > 0.0 && geo.snapBeats < geo.beatQuarters() - 1.0e-9 && beat * geo.pixelsPerSecond * geo.snapBeats / geo.beatQuarters() > 7.0)
+        {
+            g.setColour (palette::outline.withAlpha (0.13f));
+            const int steps = (int) std::lround (geo.barQuarters() / geo.snapBeats);
+            for (int k = 1; k < steps; ++k)
+                g.drawVerticalLine ((int) geo.xFor (geo.tempoMap.secondsAtQuarter (b * geo.barQuarters() + k * geo.snapBeats)), 0.0f, (float) getHeight());
+        }
         if (beat * geo.pixelsPerSecond > 14.0)
         {
             g.setColour (palette::outline.withAlpha (0.25f));
@@ -2472,7 +2480,7 @@ ArrangeView::ArrangeView (ProjectDocument& d, EngineHost& h, SessionController& 
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
     }
-    const std::pair<int, const char*> snaps[] = { { 1, "Off" }, { 2, "Bar" }, { 3, "1/2" }, { 4, "1/4 (beat)" }, { 5, "1/8" }, { 6, "1/16" } };
+    const std::pair<int, const char*> snaps[] = { { 1, "Off" }, { 2, "Bar" }, { 3, "1/2" }, { 4, "1/4 (beat)" }, { 5, "1/8" }, { 6, "1/16" }, { 7, "1/32" } };
     for (auto& [id, n] : snaps) snapCombo.addItem (n, id);
     snapCombo.setSelectedId (settings.getIntValue ("arrangeSnap", 4), juce::dontSendNotification);
     snapCombo.onChange = [this] { settings.setValue ("arrangeSnap", snapCombo.getSelectedId()); syncGeometry(); };
@@ -2558,6 +2566,7 @@ void ArrangeView::syncGeometry()
         case 3: geo.snapBeats = 2.0; break;
         case 5: geo.snapBeats = 0.5; break;
         case 6: geo.snapBeats = 0.25; break;
+        case 7: geo.snapBeats = 0.125; break;
         default: geo.snapBeats = 1.0; break;
     }
     repaintAll();
