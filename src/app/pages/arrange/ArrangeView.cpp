@@ -2461,14 +2461,14 @@ ArrangeView::ArrangeView (ProjectDocument& d, EngineHost& h, SessionController& 
         bool any = false;
         for (auto t : doc.tracks()) any = any || (bool) t[ids::mute];
         doc.undo().beginNewTransaction (any ? "Unmute all" : "Mute all");
-        for (auto t : doc.tracks()) doc.set (t, ids::mute, ! any, true);
+        for (auto t : doc.tracks()) { doc.set (t, ids::mute, ! any, true); if (! any) doc.set (t, ids::solo, false, true); }
         refreshAllButtons();
     };
     allSolo.onClick = [this] {
         bool any = false;
         for (auto t : doc.tracks()) any = any || (bool) t[ids::solo];
         doc.undo().beginNewTransaction (any ? "Clear solo" : "Solo all");
-        for (auto t : doc.tracks()) doc.set (t, ids::solo, ! any, true);
+        for (auto t : doc.tracks()) { doc.set (t, ids::solo, ! any, true); if (! any) doc.set (t, ids::mute, false, true); }
         refreshAllButtons();
     };
     addAndMakeVisible (allMute);

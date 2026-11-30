@@ -263,7 +263,12 @@ void SessionController::setOnTracks (const juce::ValueTree& clicked, const juce:
 {
     if (undoable) doc.undo().beginNewTransaction (undoName);
     for (auto t : linkedTracks (clicked))
+    {
         doc.set (t, id, value, undoable);
+        // a track is either muted or soloed, never both: switching one on switches the other off
+        if ((bool) value && id == ids::mute && (bool) t[ids::solo]) doc.set (t, ids::solo, false, undoable);
+        if ((bool) value && id == ids::solo && (bool) t[ids::mute]) doc.set (t, ids::mute, false, undoable);
+    }
 }
 
 void SessionController::valueTreePropertyChanged (juce::ValueTree& node, const juce::Identifier& prop)
