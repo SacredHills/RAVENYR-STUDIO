@@ -1363,8 +1363,7 @@ juce::Result SessionController::importMidi (const juce::File& file, double atSec
     bool anyClips = false;
     for (auto t : tracks) for (auto c : t) anyClips = anyClips || c.hasType (ids::CLIP);
     doc.undo().beginNewTransaction ("Import MIDI " + file.getFileName());
-    const auto projectMap = doc.tempoMap();
-    const bool followTrack = ! projectMap.isConstant();   // a tempo track already exists: the notes go onto it
+    const bool followTrack = ! doc.tempoMap().isConstant();   // a tempo track already exists: the notes go onto it
     if (! anyClips && mf.firstTempo > 20.0 && ! followTrack)   // an empty project follows the song's tempo, so the grid lines up
     {
         auto tr = doc.tree().getChildWithName (project::ids::TRANSPORT);
@@ -1375,6 +1374,10 @@ juce::Result SessionController::importMidi (const juce::File& file, double atSec
             tr.setProperty (project::ids::tsDen, mf.tsDen, &doc.undo());
         }
     }
+    // the notes are laid onto the project's tempo (a 135 BPM groove in a 150 BPM project is sped up to sit on its bar and beat
+    // lines); the clip remembers the file's own tempo so Match tempo can bring that timing back
+    const auto projectMap = doc.tempoMap();
+    const double nativeBpm = mf.firstTempo > 20.0 ? mf.firstTempo : 120.0;
     juce::Array<juce::ValueTree> created;
     for (auto& it : mf.tracks)
     {
@@ -1391,7 +1394,6 @@ juce::Result SessionController::importMidi (const juce::File& file, double atSec
         }
         auto notes = it.notes;
         auto pedal = it.pedal;
-        if (followTrack)
         {
             // keep the music's beats: file seconds -> beats of the file -> seconds on the project's tempo track
             const double qa = projectMap.quarterAtSeconds (atSec);
@@ -1406,6 +1408,7 @@ juce::Result SessionController::importMidi (const juce::File& file, double atSec
         }
         auto clip = midiclip::createMidiClip (it.name, atSec, notes, pedal);
         clip.setProperty (midiclip::channel, it.channel, nullptr);
+        clip.setProperty (midiclip::nativeBpm, nativeBpm, nullptr);
         t.appendChild (clip, existing ? &doc.undo() : nullptr);
         if (! existing) tracks.appendChild (t, &doc.undo());
         created.add (t);

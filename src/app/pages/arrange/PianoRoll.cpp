@@ -53,12 +53,12 @@ PianoRoll::PianoRoll (ProjectDocument& d, EngineHost& h, juce::ValueTree c) : do
     matchButton.setClickingTogglesState (true);
     matchButton.setToggleState ((bool) clip.getProperty (midiclip::followTempo, true), juce::dontSendNotification);
     matchButton.setColour (juce::TextButton::buttonOnColourId, palette::accent);
-    matchButton.setTooltip ("Match tempo: on, this clip speeds up and slows down with the project tempo so its notes stay on the bar and beat lines. "
-                            "Off, it keeps its place in time when you change the tempo.");
+    matchButton.setTooltip ("Match tempo: on, the clip is conformed to the project tempo and follows it when you change it, so its notes stay on the bar "
+                            "and beat lines. Off, it plays at the tempo it was written at (a MIDI file's own tempo) and ignores the project tempo.");
     matchButton.onClick = [this]
     {
         doc.undo().beginNewTransaction ("Match tempo");
-        clip.setProperty (midiclip::followTempo, matchButton.getToggleState(), &doc.undo());
+        doc.setMidiClipFollowsTempo (clip, matchButton.getToggleState());
     };
     for (auto* c2 : std::initializer_list<juce::Component*> { &matchButton, &drawButton, &quantizeButton, &humanizeButton, &zoomIn, &zoomOut, &fitButton, &followButton, &gridBox, &lengthBox })
     {

@@ -47,6 +47,10 @@ public:
     int tsNum() { return (int) transport()[project::ids::tsNum]; }
     int tsDen() { return (int) transport()[project::ids::tsDen]; }
     void setTempo (double bpm);
+    /** MIDI clip "Match tempo": on, the clip is conformed to the project tempo (its beats sit on the bar and beat lines, and it
+        follows later tempo changes); off, it plays at the tempo it was written at (nativeBpm: the MIDI file's, else the project's
+        when it was switched off) and ignores tempo changes. Undoable edits. */
+    void setMidiClipFollowsTempo (juce::ValueTree clip, bool follow);
     /** The tempo track: tempo points (TEMPO {beat (quarter notes), bpm} children of the transport) on top of the base tempo. */
     TempoMap tempoMap();
     /** Adds a tempo point at `quarter` (quarter notes from the start; at 0 it is the project tempo). A second point at the
