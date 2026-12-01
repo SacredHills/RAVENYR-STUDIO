@@ -1352,7 +1352,7 @@ void SessionController::showDrumInstrumentMenu (juce::Component* target)
     });
 }
 
-juce::Result SessionController::importMidi (const juce::File& file, double atSec, juce::ValueTree onto)
+juce::Result SessionController::importMidi (const juce::File& file, double atSec, juce::ValueTree onto, bool changeTempo)
 {
     const auto mf = midiclip::readMidiFile (file);
     if (mf.error.isNotEmpty()) return juce::Result::fail (mf.error);
@@ -1360,24 +1360,20 @@ juce::Result SessionController::importMidi (const juce::File& file, double atSec
     if (onto.isValid() && ! isInstrumentTrack (onto)) onto = {};
     if (tracks.getNumChildren() + (int) mf.tracks.size() - (onto.isValid() ? 1 : 0) > maxTracks)
         return juce::Result::fail ("That would be more than " + juce::String (maxTracks) + " tracks.");
-    bool anyClips = false;
-    for (auto t : tracks) for (auto c : t) anyClips = anyClips || c.hasType (ids::CLIP);
     doc.undo().beginNewTransaction ("Import MIDI " + file.getFileName());
     const bool followTrack = ! doc.tempoMap().isConstant();   // a tempo track already exists: the notes go onto it
-    if (! anyClips && mf.firstTempo > 20.0 && ! followTrack)   // an empty project follows the song's tempo, so the grid lines up
+    if (changeTempo && mf.firstTempo > 20.0 && ! followTrack)   // the user chose the file's tempo: the project (and any MIDI already in it) follows
     {
-        auto tr = doc.tree().getChildWithName (project::ids::TRANSPORT);
-        tr.setProperty (project::ids::bpm, std::round (mf.firstTempo * 100.0) / 100.0, &doc.undo());
+        doc.setTempo (std::round (mf.firstTempo * 100.0) / 100.0);
         if (mf.tsNum > 0 && mf.tsDen > 0)
         {
+            auto tr = doc.tree().getChildWithName (project::ids::TRANSPORT);
             tr.setProperty (project::ids::tsNum, mf.tsNum, &doc.undo());
             tr.setProperty (project::ids::tsDen, mf.tsDen, &doc.undo());
         }
     }
-    // the notes are laid onto the project's tempo (a 135 BPM groove in a 150 BPM project is sped up to sit on its bar and beat
-    // lines); the clip remembers the file's own tempo so Match tempo can bring that timing back
+    // the notes are laid onto the project's tempo: a 135 BPM groove in a 150 BPM project is sped up to sit on its bar and beat lines
     const auto projectMap = doc.tempoMap();
-    const double nativeBpm = mf.firstTempo > 20.0 ? mf.firstTempo : 120.0;
     juce::Array<juce::ValueTree> created;
     for (auto& it : mf.tracks)
     {
@@ -1408,7 +1404,6 @@ juce::Result SessionController::importMidi (const juce::File& file, double atSec
         }
         auto clip = midiclip::createMidiClip (it.name, atSec, notes, pedal);
         clip.setProperty (midiclip::channel, it.channel, nullptr);
-        clip.setProperty (midiclip::nativeBpm, nativeBpm, nullptr);
         t.appendChild (clip, existing ? &doc.undo() : nullptr);
         if (! existing) tracks.appendChild (t, &doc.undo());
         created.add (t);
@@ -1418,14 +1413,41 @@ juce::Result SessionController::importMidi (const juce::File& file, double atSec
     return juce::Result::ok();
 }
 
-juce::Result SessionController::importFiles (const juce::Array<juce::File>& filesIn, juce::ValueTree track, double atSec)
+juce::Result SessionController::importFiles (const juce::Array<juce::File>& filesIn, juce::ValueTree track, double atSec, int midiTempo)
 {
+    if (midiTempo < 0)
+    {
+        midiTempo = 0;
+        if (doc.tempoMap().isConstant())
+            for (auto& f : filesIn)
+            {
+                if (! f.hasFileExtension ("mid;midi;smf")) continue;
+                const auto mf = midiclip::readMidiFile (f);
+                if (mf.error.isNotEmpty() || mf.firstTempo <= 20.0 || std::abs (mf.firstTempo - doc.tempo()) < 0.05) continue;
+                const auto fileBpm = juce::String (std::round (mf.firstTempo * 100.0) / 100.0);
+                const auto projBpm = juce::String (doc.tempo(), 2);
+                auto* w = new juce::AlertWindow ("Tempo", "\"" + f.getFileName() + "\" is at " + fileBpm + " BPM and your project is at " + projBpm
+                                                       + " BPM.\n\nChange the project tempo to match the MIDI file? (If not, the notes are fitted to the project tempo. "
+                                                         "MIDI in the project always follows the tempo when you change it.)",
+                                                 juce::MessageBoxIconType::NoIcon);
+                w->addButton ("Change tempo to " + fileBpm + " BPM", 1, juce::KeyPress (juce::KeyPress::returnKey));
+                w->addButton ("Keep " + projBpm + " BPM", 2);
+                w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, filesIn, track, atSec] (int r) {
+                    std::unique_ptr<juce::AlertWindow> keep (w);
+                    if (r == 0) return;
+                    if (auto res = importFiles (filesIn, track, atSec, r == 1 ? 1 : 0); res.failed())
+                        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import", res.getErrorMessage());
+                }), false);
+                return juce::Result::ok();
+            }
+    }
     // MIDI files become instrument tracks
     juce::Array<juce::File> files;
     for (auto& f : filesIn)
         if (f.hasFileExtension ("mid;midi;smf"))
         {
-            if (auto r = importMidi (f, atSec, track); r.failed()) return r;
+            if (auto r = importMidi (f, atSec, track, midiTempo == 1); r.failed()) return r;
             else if (isInstrumentTrack (track)) track = {};   // that track took it
         }
         else files.add (f);

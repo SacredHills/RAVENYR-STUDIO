@@ -141,10 +141,12 @@ public:
 
     // ---- media ----
     /** Copies files into the project's Audio folder and places clips on `track` from `atSec`. */
-    juce::Result importFiles (const juce::Array<juce::File>& files, juce::ValueTree track, double atSec);
+    /** Imports audio / MIDI files. `midiTempo`: -1 asks (a popup, when a MIDI file's tempo differs from the project's) and carries on
+        from there, 1 changes the project tempo to the file's, 0 keeps the project tempo (the notes are laid onto it). */
+    juce::Result importFiles (const juce::Array<juce::File>& files, juce::ValueTree track, double atSec, int midiTempo = -1);
     /** A MIDI file: one instrument track per MIDI track (drums get the Drum Kit, the rest the Basic Synth); the
         project takes the file's tempo if it has no clips yet. */
-    juce::Result importMidi (const juce::File& file, double atSec, juce::ValueTree onto = {});   // `onto`: an instrument track that takes the first part
+    juce::Result importMidi (const juce::File& file, double atSec, juce::ValueTree onto = {}, bool changeTempo = false);   // `onto`: an instrument track that takes the first part
 
     // ---- instrument tracks ----
     /** Menu of instruments (built-in, then your VST / AU instruments) for an instrument track. */

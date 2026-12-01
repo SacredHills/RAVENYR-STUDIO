@@ -205,19 +205,8 @@ void ProjectDocument::setTempo (double bpm)
     if (! constant || oldBpm <= 0.0 || std::abs (oldBpm - newBpm) < 1.0e-9) return;
     for (auto t : tracks())
         for (auto c : t)
-            if (c.hasType (timeline::ids::CLIP) && midiclip::isMidiClip (c) && (bool) c.getProperty (midiclip::followTempo, true))   // "Match tempo" off: it keeps its time
+            if (c.hasType (timeline::ids::CLIP) && midiclip::isMidiClip (c))
                 scaleMidiClipTime (c, oldBpm / newBpm, &undoManager);
-}
-
-void ProjectDocument::setMidiClipFollowsTempo (juce::ValueTree clip, bool follow)
-{
-    if (! midiclip::isMidiClip (clip) || follow == (bool) clip.getProperty (midiclip::followTempo, true)) return;
-    const double project = tempo();
-    double native = (double) clip.getProperty (midiclip::nativeBpm, 0.0);
-    if (native <= 0.0 && ! follow) { native = project; clip.setProperty (midiclip::nativeBpm, native, &undoManager); }   // frozen at today's tempo
-    if (native > 0.0 && tempoMap().isConstant() && std::abs (native - project) > 1.0e-9)
-        scaleMidiClipTime (clip, follow ? native / project : project / native, &undoManager);   // conform to the project / back to its own tempo
-    clip.setProperty (midiclip::followTempo, follow, &undoManager);
 }
 
 TempoMap ProjectDocument::tempoMap()

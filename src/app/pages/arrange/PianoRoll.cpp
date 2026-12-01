@@ -50,17 +50,7 @@ PianoRoll::PianoRoll (ProjectDocument& d, EngineHost& h, juce::ValueTree c) : do
     followButton.setColour (juce::TextButton::buttonOnColourId, palette::accent);
     followButton.setTooltip ("Follow: the editor scrolls to the play position, whether you play or click to move it in the arranger");
     followButton.onClick = [this] { followOn() = followButton.getToggleState(); if (followOn()) lastPlayhead = -1.0; };
-    matchButton.setClickingTogglesState (true);
-    matchButton.setToggleState ((bool) clip.getProperty (midiclip::followTempo, true), juce::dontSendNotification);
-    matchButton.setColour (juce::TextButton::buttonOnColourId, palette::accent);
-    matchButton.setTooltip ("Match tempo: on, the clip is conformed to the project tempo and follows it when you change it, so its notes stay on the bar "
-                            "and beat lines. Off, it plays at the tempo it was written at (a MIDI file's own tempo) and ignores the project tempo.");
-    matchButton.onClick = [this]
-    {
-        doc.undo().beginNewTransaction ("Match tempo");
-        doc.setMidiClipFollowsTempo (clip, matchButton.getToggleState());
-    };
-    for (auto* c2 : std::initializer_list<juce::Component*> { &matchButton, &drawButton, &quantizeButton, &humanizeButton, &zoomIn, &zoomOut, &fitButton, &followButton, &gridBox, &lengthBox })
+    for (auto* c2 : std::initializer_list<juce::Component*> { &drawButton, &quantizeButton, &humanizeButton, &zoomIn, &zoomOut, &fitButton, &followButton, &gridBox, &lengthBox })
     {
         c2->setWantsKeyboardFocus (false);
         addAndMakeVisible (c2);
@@ -685,8 +675,7 @@ void PianoRoll::resized()
     lengthLabel.setBounds (tb.removeFromLeft (70));
     lengthBox.setBounds (tb.removeFromLeft (80)); tb.removeFromLeft (10);
     quantizeButton.setBounds (tb.removeFromLeft (80)); tb.removeFromLeft (6);
-    humanizeButton.setBounds (tb.removeFromLeft (80)); tb.removeFromLeft (6);
-    matchButton.setBounds (tb.removeFromLeft (96)); tb.removeFromLeft (10);
+    humanizeButton.setBounds (tb.removeFromLeft (80)); tb.removeFromLeft (10);
     fitButton.setBounds (tb.removeFromRight (44)); tb.removeFromRight (4);
     followButton.setBounds (tb.removeFromRight (64)); tb.removeFromRight (4);
     zoomIn.setBounds (tb.removeFromRight (30)); tb.removeFromRight (2);
@@ -1057,7 +1046,6 @@ void PianoRoll::timerCallback()
 void PianoRoll::valueTreePropertyChanged (juce::ValueTree& node, const juce::Identifier&)
 {
     if (node.hasType (project::ids::TRANSPORT) || node.hasType (project::ids::TEMPO)) refreshMap();
-    if (node == clip) matchButton.setToggleState ((bool) clip.getProperty (midiclip::followTempo, true), juce::dontSendNotification);
     if (writing) return;
     if (node == clip || node.hasType (midiclip::MIDI)) load();   // undo / redo, or edited elsewhere
 }
