@@ -179,34 +179,10 @@ void ProjectDocument::set (juce::ValueTree node, const juce::Identifier& id, con
     node.setProperty (id, value, undoable ? &undoManager : nullptr);
 }
 
-namespace
-{
-    /** Stretches a MIDI clip's time by k: its place, length, fades, offset, notes and pedal. */
-    void scaleMidiClipTime (juce::ValueTree c, double k, juce::UndoManager* um)
-    {
-        auto notes = midiclip::notesOf (c);
-        auto pedal = midiclip::pedalOf (c);
-        for (auto& n : notes) { n.start *= k; n.length *= k; }
-        for (auto& pd : pedal) pd.time *= k;
-        midiclip::setNotes (c, notes, pedal, um);
-        for (const auto* id : { &timeline::ids::start, &timeline::ids::length, &timeline::ids::offset, &timeline::ids::fadeIn, &timeline::ids::fadeOut })
-            if (c.hasProperty (*id)) c.setProperty (*id, (double) c[*id] * k, um);
-    }
-}
-
 void ProjectDocument::setTempo (double bpm)
 {
-    const double oldBpm = tempo();
-    const double newBpm = juce::jlimit (10.0, 500.0, std::round (bpm * 100.0) / 100.0);
-    const bool constant = tempoMap().isConstant();
-    set (transport(), ids::bpm, newBpm);
-    // MIDI clips follow the tempo like they do in other DAWs: the notes keep their place on the bar and beat lines (audio
-    // clips are recordings, so they keep their place in time). With a tempo track the music is already laid out on it.
-    if (! constant || oldBpm <= 0.0 || std::abs (oldBpm - newBpm) < 1.0e-9) return;
-    for (auto t : tracks())
-        for (auto c : t)
-            if (c.hasType (timeline::ids::CLIP) && midiclip::isMidiClip (c))
-                scaleMidiClipTime (c, oldBpm / newBpm, &undoManager);
+    // MIDI clips follow the tempo change by themselves (tempoEdited -> retimeMidi)
+    set (transport(), ids::bpm, juce::jlimit (10.0, 500.0, std::round (bpm * 100.0) / 100.0));
 }
 
 TempoMap ProjectDocument::tempoMap()
