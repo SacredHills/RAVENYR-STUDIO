@@ -169,7 +169,7 @@ private:
     std::vector<std::function<void()>> readyQueue;   // finished preparations, run on the message thread
     std::atomic<int> prepJobs { 0 };
     void drainReady();
-    void prepareAsync (std::unique_ptr<juce::AudioPluginInstance> inst, juce::String state, double rate, int block, bool sidechain, int aux,
+    void prepareAsync (std::unique_ptr<juce::AudioPluginInstance> inst, juce::String state, double rate, int block, bool sidechain, int aux, bool startFirst,
                        std::function<void (std::unique_ptr<juce::AudioPluginInstance>)> then);
     juce::ThreadPool loader { juce::ThreadPoolOptions{}.withThreadName ("FF rig loader").withNumberOfThreads (1) };
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);

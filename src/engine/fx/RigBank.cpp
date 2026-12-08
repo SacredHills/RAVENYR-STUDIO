@@ -199,8 +199,10 @@ std::shared_ptr<InstrumentSlot> makeOfflineInstrument (const juce::ValueTree& tr
             // already loaded in the session (with all its samples): render with that one, only switch it to the export's block size
             if (loan.borrowed) loan.borrowed();
             const int aux = juce::jlimit (0, 15, (int) node[rig::ids::auxOutputs]);
-            auto ready = startForExport (loaded, {}, [sr, block, aux] (juce::AudioPluginInstance& p) { preparePlugin (p, sr, block, false, aux); });
-            if (ready == nullptr) return nullptr;   // cancelled
+            // on this thread: it is quick (nothing to load), and the plugin is handed back right after, which must not overlap with it
+            std::shared_ptr<juce::AudioPluginInstance> ready = loaded;
+            ready->setNonRealtime (true);
+            preparePlugin (*ready, sr, block, false, aux);
             auto slot = std::make_shared<InstrumentSlot>();
             slot->auxOutputs = aux;
             slot->prepare (sr, block);
@@ -506,7 +508,7 @@ void RigBank::loadInstrument (const juce::String& key)
         }
         const auto [r0, b0] = engineFormat (engine);
         const double rate0 = en.slot->getPreparedRate() > 0 ? en.slot->getPreparedRate() : r0;
-        prepareAsync (std::move (inst), en.node[rig::ids::state].toString(), rate0, juce::jmax (b0, 512), false, en.slot->auxOutputs.load(),
+        prepareAsync (std::move (inst), en.node[rig::ids::state].toString(), rate0, juce::jmax (b0, 512), false, en.slot->auxOutputs.load(), true,
                       [this, key, gen, queuedAt] (std::unique_ptr<juce::AudioPluginInstance> ready) {
             auto it2 = instruments.find (key);
             if (it2 == instruments.end() || it2->second.generation != gen) return;
@@ -713,14 +715,17 @@ void RigBank::releaseEntryPlugins (Entry& e)
     }
 }
 
-void RigBank::prepareAsync (std::unique_ptr<juce::AudioPluginInstance> inst, juce::String state, double rate, int block, bool sidechain, int aux,
+void RigBank::prepareAsync (std::unique_ptr<juce::AudioPluginInstance> inst, juce::String state, double rate, int block, bool sidechain, int aux, bool startFirst,
                             std::function<void (std::unique_ptr<juce::AudioPluginInstance>)> then)
 {
     auto holder = std::make_shared<std::unique_ptr<juce::AudioPluginInstance>> (std::move (inst));
     std::weak_ptr<bool> token = alive;
     ++prepJobs;
-    pluginPrep.addJob ([this, holder, token, state = std::move (state), rate, block, sidechain, aux, then = std::move (then)] {
+    pluginPrep.addJob ([this, holder, token, state = std::move (state), rate, block, sidechain, aux, startFirst, then = std::move (then)] {
         const double t0 = juce::Time::getMillisecondCounterHiRes();
+        // An instrument that loads its samples as the settings arrive does it at the rate it was started with: start it up first
+        // (here, not later on the message thread), or a sample library is loaded twice - and the second time with the window frozen.
+        if (startFirst) preparePlugin (**holder, rate, block, sidechain, aux);
         restorePluginState (**holder, state);
         if (state.isNotEmpty())
             juce::Logger::writeToLog ("Plugin \"" + (*holder)->getName() + "\": settings restored in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0)) + " ms");
@@ -794,7 +799,7 @@ void RigBank::requestPlugin (Entry& e, int slot)
         }
         const auto [r0, b0] = engineFormat (engine);
         const double rate0 = en->rig->getPreparedRate() > 0 ? en->rig->getPreparedRate() : r0;
-        prepareAsync (std::move (inst), rig::pluginNode (en->tree, slot)[rig::ids::state].toString(), rate0, juce::jmax (b0, 512), false, 0,
+        prepareAsync (std::move (inst), rig::pluginNode (en->tree, slot)[rig::ids::state].toString(), rate0, juce::jmax (b0, 512), false, 0, false,
                       [this, key, slot, gen] (std::unique_ptr<juce::AudioPluginInstance> ready) {
             auto* en2 = entryByKey (key);
             if (en2 == nullptr || en2->pluginGeneration[(size_t) slot] != gen) return;   // superseded meanwhile; `ready` is freed here
@@ -904,7 +909,7 @@ void RigBank::loadInsert (InsertEntry& e, int phys)
         }
         const auto [r0, b0] = engineFormat (engine);
         const double rate0 = en.chain->getPreparedRate() > 0 ? en.chain->getPreparedRate() : r0;
-        prepareAsync (std::move (inst), en.nodes[(size_t) phys][rig::ids::state].toString(), rate0, juce::jmax (b0, 512), true, 0,
+        prepareAsync (std::move (inst), en.nodes[(size_t) phys][rig::ids::state].toString(), rate0, juce::jmax (b0, 512), true, 0, false,
                       [this, key, phys, gen] (std::unique_ptr<juce::AudioPluginInstance> ready) {
             auto it2 = inserts.find (key);
             if (it2 == inserts.end() || it2->second.generation[(size_t) phys] != gen) return;

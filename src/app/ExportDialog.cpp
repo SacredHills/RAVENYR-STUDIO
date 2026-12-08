@@ -7,37 +7,60 @@ namespace pids = project::ids;
 
 namespace
 {
-    class ExportJob : public juce::ThreadWithProgressWindow
+    /** Runs the export on its own thread behind a progress window. Cancel never waits for the thread on the message thread (the
+        stock progress window does, and an export that needs the message thread meanwhile - to create a plugin - then hangs the
+        whole app): the window shows "Cancelling..." and the thread is polled until it has stopped by itself. */
+    class ExportJob : private juce::Thread, private juce::Timer
     {
     public:
         ExportJob (juce::ValueTree t, juce::File media, AudioCache& c, ExportSettings s, std::function<void (ExportResult)> done)
-            : juce::ThreadWithProgressWindow ("Exporting audio...", true, true, -1),   // -1: never kill the thread, wait for it to notice the cancel
-              tracks (t), mediaBundle (media), cache (c),
-              settings (std::move (s)), onDone (std::move (done)) {}
-
-        void run() override
+            : juce::Thread ("Export"), tracks (t), mediaBundle (media), cache (c),
+              settings (std::move (s)), onDone (std::move (done)),
+              window ("Exporting audio...", "", juce::MessageBoxIconType::NoIcon)
         {
-            result = exportAudio (tracks, mediaBundle, cache, settings, [this] (double p) {
-                setProgress (p);
-                return ! threadShouldExit();
-            });
+            window.addProgressBarComponent (progress);
+            window.addButton ("Cancel", 0);
         }
 
-        void threadComplete (bool userPressedCancel) override
+        ~ExportJob() override { stopTimer(); stopThread (-1); }   // only reached once the thread has finished
+
+        void launch()
         {
-            if (userPressedCancel)
-                result.result = juce::Result::fail ("Export cancelled.");
-            if (onDone) onDone (result);
-            delete this;
+            startThread();
+            startTimer (100);
+            window.enterModalState (true, juce::ModalCallbackFunction::create ([flag = cancelled] (int) { if (! flag->load()) flag->store (true); }), false);   // (may run after this job is gone)
         }
 
     private:
+        void run() override
+        {
+            result = exportAudio (tracks, mediaBundle, cache, settings, [this] (double p) {
+                progress = p;
+                return ! cancelled->load();
+            });
+        }
+
+        void timerCallback() override
+        {
+            if (cancelled->load()) window.setMessage ("Cancelling...");
+            if (isThreadRunning()) return;
+            stopTimer();
+            const bool wasCancelled = cancelled->load();
+            window.setVisible (false);
+            window.exitModalState (0);
+            if (onDone && ! wasCancelled) onDone (result);
+            delete this;
+        }
+
         juce::ValueTree tracks;
         juce::File mediaBundle;
         AudioCache& cache;
         ExportSettings settings;
         std::function<void (ExportResult)> onDone;
         ExportResult result;
+        double progress = 0.0;
+        std::shared_ptr<std::atomic<bool>> cancelled = std::make_shared<std::atomic<bool>> (false);
+        juce::AlertWindow window;
     };
 }
 
@@ -230,7 +253,7 @@ void ExportDialog::runExport (ExportSettings s)
                                           .withButton ("OK"),
                                       nullptr);
     });
-    job->launchThread();
+    job->launch();
     if (auto* w = findParentComponentOfClass<juce::DialogWindow>())
         w->exitModalState (1);
 }
