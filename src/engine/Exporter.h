@@ -21,6 +21,11 @@ struct ExportSettings
     /** The project's tempo and time signature: what plugins see as the host's tempo while rendering. */
     TempoMap tempoMap;
     int tsNum = 4, tsDen = 4;
+    /** Instruments that are already loaded in the session are rendered as they are instead of loading a second copy (a big sample
+        library would be loaded twice: slow, and twice the memory). `borrowInstrument (trackId, rate)` hands the loaded plugin over,
+        silenced in the live session, or null if it can't be used; `returnInstrument (trackId)` gives it back when the export is done. */
+    std::function<std::shared_ptr<juce::AudioPluginInstance> (const juce::String& trackId, double sampleRate)> borrowInstrument;
+    std::function<void (const juce::String& trackId)> returnInstrument;
 
     juce::String extension() const { return format == Format::flac ? ".flac" : ".wav"; }
 };
@@ -33,8 +38,7 @@ struct ExportResult
 };
 
 /** Renders the arrangement offline (no audio device) and writes the files. `progress`
-    receives 0..1 and may return false to cancel; `status` gets what it is busy with (plugins loading). Safe to call from a background thread. */
+    receives 0..1 and may return false to cancel. Safe to call from a background thread. */
 ExportResult exportAudio (const juce::ValueTree& tracks, const juce::File& mediaBundle, AudioCache& cache,
-                          const ExportSettings& settings, std::function<bool (double)> progress = {},
-                          std::function<void (const juce::String&)> status = {});
+                          const ExportSettings& settings, std::function<bool (double)> progress = {});
 } // namespace ff

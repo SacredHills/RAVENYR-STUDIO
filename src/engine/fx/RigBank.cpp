@@ -29,18 +29,20 @@ namespace
         loading), and the exporting thread has to stay able to stop: so the work runs on a helper thread that is waited for in
         short slices. When the export is cancelled meanwhile the helper is left to finish by itself, and the plugin is released on
         the message thread afterwards. Returns null when cancelled. */
-    std::shared_ptr<juce::AudioPluginInstance> startForExport (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& state,
-                                                               std::function<void (juce::AudioPluginInstance&)> prepare)
+    std::shared_ptr<juce::AudioPluginInstance> startForExport (std::shared_ptr<juce::AudioPluginInstance> keep, const juce::String& state,
+                                                               std::function<void (juce::AudioPluginInstance&)> prepare, bool prepareFirst = false)
     {
-        std::shared_ptr<juce::AudioPluginInstance> keep (inst.release());
         auto finished = std::make_shared<std::atomic<bool>> (false);
         const auto name = keep->getName();
         const double t0 = juce::Time::getMillisecondCounterHiRes();
-        std::thread ([keep, finished, state, prepare = std::move (prepare)] {
+        std::thread ([keep, finished, state, prepareFirst, prepare = std::move (prepare)] {
             auto* p = keep.get();
             p->setNonRealtime (true);   // an export: plugins with a separate "render" quality (or other offline behaviour) switch to it
+            // an instrument that loads its samples when the settings arrive does it at the rate it was started with: start it first,
+            // or a sample library is loaded twice (once at the default rate, again at the export's)
+            if (prepareFirst) prepare (*p);
             restorePluginState (*p, state);
-            prepare (*p);
+            if (! prepareFirst) prepare (*p);
             finished->store (true);
             // the last reference goes on the message thread: plugins are not made to be destroyed anywhere else
             juce::MessageManager::callAsync ([keep] {});
@@ -185,19 +187,34 @@ std::shared_ptr<InsertChain> makeOfflineInserts (const juce::ValueTree& track, d
     return chain;
 }
 
-std::shared_ptr<InstrumentSlot> makeOfflineInstrument (const juce::ValueTree& track, double sr, int block, juce::StringArray& warnings)
+std::shared_ptr<InstrumentSlot> makeOfflineInstrument (const juce::ValueTree& track, double sr, int block, juce::StringArray& warnings, const InstrumentLoan& loan)
 {
     const auto node = track.getChildWithName (midiclip::INSTRUMENT);
     const auto desc = node[rig::ids::desc].toString();
     if (desc.isEmpty()) return nullptr;
     const auto name = node[rig::ids::name].toString();
+    if (loan.borrow)
+        if (auto loaded = loan.borrow (sr))
+        {
+            // already loaded in the session (with all its samples): render with that one, only switch it to the export's block size
+            if (loan.borrowed) loan.borrowed();
+            const int aux = juce::jlimit (0, 15, (int) node[rig::ids::auxOutputs]);
+            auto ready = startForExport (loaded, {}, [sr, block, aux] (juce::AudioPluginInstance& p) { preparePlugin (p, sr, block, false, aux); });
+            if (ready == nullptr) return nullptr;   // cancelled
+            auto slot = std::make_shared<InstrumentSlot>();
+            slot->auxOutputs = aux;
+            slot->prepare (sr, block);
+            slot->bypassed = (bool) node[rig::ids::bypass];
+            slot->setPlugin (ready);
+            return slot;
+        }
     auto* host = pluginHost();
     if (host == nullptr) { warnings.add ("Instrument \"" + name + "\" was skipped (plugin hosting is not available here)."); return nullptr; }
     juce::String err;
     auto inst = host->createBlocking (desc, sr, block, err);
     if (inst == nullptr) { warnings.add ("Instrument \"" + name + "\" could not be loaded" + (err.isNotEmpty() ? ": " + err : juce::String()) + "."); return nullptr; }
     const int aux = juce::jlimit (0, 15, (int) node[rig::ids::auxOutputs]);
-    auto ready = startForExport (std::move (inst), node[rig::ids::state].toString(), [sr, block, aux] (juce::AudioPluginInstance& p) { preparePlugin (p, sr, block, false, aux); });
+    auto ready = startForExport (std::move (inst), node[rig::ids::state].toString(), [sr, block, aux] (juce::AudioPluginInstance& p) { preparePlugin (p, sr, block, false, aux); }, true);
     if (ready == nullptr) return nullptr;   // cancelled
     auto slot = std::make_shared<InstrumentSlot>();
     slot->auxOutputs = aux;
@@ -539,6 +556,44 @@ void RigBank::changeInstrumentOutputs (const juce::String& key)
                               + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0)) + " ms (no reload)");
     notifyStatus();
     if (onRigsChanged) onRigsChanged();   // the graph routes the new outputs
+}
+
+std::shared_ptr<juce::AudioPluginInstance> RigBank::borrowInstrument (const juce::String& id, double sampleRate)
+{
+    std::shared_ptr<InstrumentSlot> slot;
+    {
+        const juce::ScopedLock sl (lock);
+        if (auto it = instruments.find (id); it != instruments.end() && ! loanedWasBypassed.count (id)) slot = it->second.slot;
+    }
+    if (slot == nullptr) return nullptr;
+    auto plugin = slot->getPlugin();
+    if (plugin == nullptr || std::abs (slot->getPreparedRate() - sampleRate) > 0.5) return nullptr;
+    loanedWasBypassed[id] = slot->bypassed.load();
+    slot->bypassed = true;           // the session stops using it
+    engine.waitForAudioCallback();   // ... and is out of it before the export starts
+    juce::Logger::writeToLog ("Export: using the loaded instrument \"" + plugin->getName() + "\" (no second copy)");
+    return plugin;
+}
+
+void RigBank::returnInstrument (const juce::String& id)
+{
+    std::shared_ptr<InstrumentSlot> slot;
+    {
+        const juce::ScopedLock sl (lock);
+        if (auto it = instruments.find (id); it != instruments.end()) slot = it->second.slot;
+    }
+    const auto was = loanedWasBypassed.find (id);
+    if (was == loanedWasBypassed.end()) return;
+    const bool wasBypassed = was->second;
+    loanedWasBypassed.erase (was);
+    if (slot == nullptr) return;
+    if (auto p = slot->getPlugin())
+    {
+        p->setNonRealtime (false);
+        const auto [sr, bs] = engineFormat (engine);
+        preparePlugin (*p, sr, juce::jmax (bs, 512), false, slot->auxOutputs.load());   // back to the session's block size
+    }
+    slot->bypassed = wasBypassed;
 }
 
 std::shared_ptr<InstrumentSlot> RigBank::instrumentForTrack (const juce::String& id) const

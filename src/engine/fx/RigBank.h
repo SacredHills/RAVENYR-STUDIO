@@ -24,8 +24,13 @@ std::shared_ptr<InsertChain> makeOfflineInserts (const juce::ValueTree& track, d
                                                  juce::StringArray& warnings);
 
 /** The instrument of an instrument track for offline rendering (nullptr if none or it failed; then a warning). */
+struct InstrumentLoan
+{
+    std::function<std::shared_ptr<juce::AudioPluginInstance> (double sampleRate)> borrow;   // the session's loaded plugin, or null
+    std::function<void()> borrowed;                                                         // called when one was taken
+};
 std::shared_ptr<InstrumentSlot> makeOfflineInstrument (const juce::ValueTree& track, double sampleRate, int maxBlock,
-                                                       juce::StringArray& warnings);
+                                                       juce::StringArray& warnings, const InstrumentLoan& loan = {});
 
 /** Message-thread owner of the live rigs: one per track whose RIG is enabled, plus the live practice rig.
 
@@ -99,6 +104,10 @@ public:
     /** Copies every plugin's current state into its PLUGIN node (before saving / exporting). With onlyChanged, only
         plugins that reported a change are asked (the periodic capture: asking every plugin can stall the app). */
     void captureAllPluginStates (bool onlyChanged = false);
+    /** For an export: the instrument of this track as it is loaded now (silenced in the live session until given back), or null if
+        it isn't loaded or runs at another rate. */
+    std::shared_ptr<juce::AudioPluginInstance> borrowInstrument (const juce::String& trackId, double sampleRate);
+    void returnInstrument (const juce::String& trackId);
     /** Tries again to load every plugin that failed to load (e.g. after it was re-enabled). */
     void retryFailedPlugins();
 
@@ -137,6 +146,7 @@ private:
         int generation = 0;
     };
     std::map<juce::String, InstrumentEntry> instruments;
+    std::map<juce::String, bool> loanedWasBypassed;   // track id -> was bypassed before the export took it
     void loadInstrument (const juce::String& key);
     /** Only the instrument's extra outputs changed: switch them on / off in the running plugin (no reload). */
     void changeInstrumentOutputs (const juce::String& key);

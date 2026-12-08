@@ -20,7 +20,7 @@ namespace
             result = exportAudio (tracks, mediaBundle, cache, settings, [this] (double p) {
                 setProgress (p);
                 return ! threadShouldExit();
-            }, [this] (const juce::String& m) { setStatusMessage (m); });
+            });
         }
 
         void threadComplete (bool userPressedCancel) override
@@ -208,6 +208,8 @@ void ExportDialog::runExport (ExportSettings s)
     settings.setValue (s.stems ? "exportStemsDir" : "exportMixDir", (s.stems ? s.destination : s.destination.getParentDirectory()).getFullPathName());
     settings.saveIfNeeded();
     session.rigs().captureAllPluginStates();   // the export uses every plugin's current settings
+    s.borrowInstrument = [&session = session] (const juce::String& id, double sr) { return session.rigs().borrowInstrument (id, sr); };
+    s.returnInstrument = [&session = session] (const juce::String& id) { session.rigs().returnInstrument (id); };
     s.master = project::masterNode (doc.tree()).createCopy();   // master plugins (the tracks are copied without their parent)
     auto* job = new ExportJob (doc.tracks().createCopy(), doc.mediaBundle(), session.cache, s, [] (ExportResult r) {
         juce::String msg;
