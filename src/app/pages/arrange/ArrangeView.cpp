@@ -690,9 +690,12 @@ void Ruler::paint (juce::Graphics& g)
     const double pxPerBar = (geo.barSecAt (firstBar + 1) - geo.barSecAt (firstBar)) * geo.pixelsPerSecond;
     int labelEvery = 1;
     while (pxPerBar * labelEvery < 50.0) labelEvery *= 2;
+    int tickEvery = 1;   // zoomed far out, a tick for every bar is just a dense wall: only every 2nd, 4th... (a divisor of the label step)
+    while (pxPerBar * tickEvery < 12.0 && tickEvery < labelEvery) tickEvery *= 2;
     g.setFont (uiFont (11.0f));
     for (int b = firstBar; b <= lastBar; ++b)
     {
+        if (b % tickEvery != 0) continue;
         const double beat = geo.beatSecAt (b, 1) - geo.barSecAt (b);
         const float x = geo.xFor (geo.barSecAt (b));
         g.setColour (palette::textDim);
@@ -1397,8 +1400,12 @@ void TimelineCanvas::paint (juce::Graphics& g)
     // grid
     const int firstBar = juce::jmax (0, geo.barAt (geo.scrollX));
     const int lastBar = geo.barAt (geo.timeFor ((float) getWidth())) + 1;
+    const double pxPerBar = (geo.barSecAt (firstBar + 1) - geo.barSecAt (firstBar)) * geo.pixelsPerSecond;
+    int lineEvery = 1;   // zoomed out, only every 2nd, 4th... bar line (same steps as the ruler's)
+    while (pxPerBar * lineEvery < 24.0) lineEvery *= 2;
     for (int b = firstBar; b <= lastBar; ++b)
     {
+        if (b % lineEvery != 0) continue;
         const double beat = geo.beatSecAt (b, 1) - geo.barSecAt (b);
         g.setColour (palette::outline.withAlpha (0.7f));
         g.drawVerticalLine ((int) geo.xFor (geo.barSecAt (b)), 0.0f, (float) getHeight());
@@ -1904,7 +1911,7 @@ void TimelineCanvas::mouseMove (const juce::MouseEvent& e)
             case Mode::trimLeft:
             case Mode::trimRight: newCursor = juce::MouseCursor::LeftRightResizeCursor; break;
             case Mode::fadeIn:
-            case Mode::fadeOut: newCursor = juce::MouseCursor::CrosshairCursor; break;
+            case Mode::fadeOut: newCursor = juce::MouseCursor::PointingHandCursor; break;
             case Mode::gain: newCursor = juce::MouseCursor::UpDownResizeCursor; break;
             case Mode::move: newCursor = juce::MouseCursor::DraggingHandCursor; break;
             case Mode::none:
