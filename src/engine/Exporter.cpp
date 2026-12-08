@@ -1,6 +1,7 @@
 #include "Exporter.h"
 #include "core/Timeline.h"
 #include "core/RigModel.h"
+#include "core/MidiClip.h"
 #include "fx/RigBank.h"
 #include "core/ProjectFile.h"
 #include "GraphMixer.h"
@@ -45,7 +46,7 @@ namespace
 }
 
 ExportResult exportAudio (const juce::ValueTree& tracks, const juce::File& mediaBundle, AudioCache& cache,
-                          const ExportSettings& s, std::function<bool (double)> progress)
+                          const ExportSettings& s, std::function<bool (double)> progress, std::function<void (const juce::String&)> status)
 {
     ExportResult res;
     if (s.endSec <= s.startSec)
@@ -63,12 +64,22 @@ ExportResult exportAudio (const juce::ValueTree& tracks, const juce::File& media
     opt.sampleRate = s.sampleRate;
     opt.waitForAudio = true;
     juce::StringArray rigWarnings;
+    auto say = [&] (const juce::String& m) { if (status) status (m); };
     opt.rigFor = [&] (const juce::ValueTree& t) -> std::shared_ptr<fx::AmpRig> {
         const auto r = rig::find (t);
+        if (rig::isEnabled (r)) say ("Loading the amp and plugins on \"" + t[timeline::ids::name].toString() + "\"...");
         return rig::isEnabled (r) ? fx::makeOfflineRig (r, s.sampleRate, 4096, rigWarnings) : nullptr;
     };
-    opt.insertsFor = [&] (const juce::ValueTree& t) { return fx::makeOfflineInserts (t, s.sampleRate, 4096, rigWarnings); };
-    opt.instrumentFor = [&] (const juce::ValueTree& t) { return fx::makeOfflineInstrument (t, s.sampleRate, 4096, rigWarnings); };
+    opt.insertsFor = [&] (const juce::ValueTree& t) {
+        if (rig::numInserts (t) > 0) say ("Loading the effect plugins on \"" + t[timeline::ids::name].toString() + "\"...");
+        return fx::makeOfflineInserts (t, s.sampleRate, 4096, rigWarnings);
+    };
+    opt.instrumentFor = [&] (const juce::ValueTree& t) {
+        const auto inst = t.getChildWithName (midiclip::INSTRUMENT);
+        if (inst[rig::ids::desc].toString().isNotEmpty())
+            say ("Loading instrument \"" + inst[rig::ids::name].toString() + "\" (" + t[timeline::ids::name].toString() + ") - big sample libraries can take a while. Cancel works any time.");
+        return fx::makeOfflineInstrument (t, s.sampleRate, 4096, rigWarnings);
+    };
     if (const auto master = s.master.isValid() ? s.master : tracks.getParent().getChildWithName (project::ids::MASTER); master.isValid())
         opt.masterInserts = fx::makeOfflineInserts (master, s.sampleRate, 4096, rigWarnings);
     opt.masterNode = s.master.isValid() ? s.master : tracks.getParent().getChildWithName (project::ids::MASTER);

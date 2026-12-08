@@ -33,7 +33,8 @@ struct ExportResult
 };
 
 /** Renders the arrangement offline (no audio device) and writes the files. `progress`
-    receives 0..1 and may return false to cancel. Safe to call from a background thread. */
+    receives 0..1 and may return false to cancel; `status` gets what it is busy with (plugins loading). Safe to call from a background thread. */
 ExportResult exportAudio (const juce::ValueTree& tracks, const juce::File& mediaBundle, AudioCache& cache,
-                          const ExportSettings& settings, std::function<bool (double)> progress = {});
+                          const ExportSettings& settings, std::function<bool (double)> progress = {},
+                          std::function<void (const juce::String&)> status = {});
 } // namespace ff

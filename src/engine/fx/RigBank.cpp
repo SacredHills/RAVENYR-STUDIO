@@ -4,6 +4,7 @@
 #include "core/ProjectFile.h"
 #include "core/MidiClip.h"
 #include "core/Timeline.h"
+#include <thread>
 
 namespace ff::fx
 {
@@ -16,6 +17,41 @@ namespace
         const double sr = e.getSampleRate() > 0 ? e.getSampleRate() : 48000.0;
         const int bs = e.getBlockSize() > 0 ? e.getBlockSize() : 512;
         return { sr, juce::jmax (bs, 512) };
+    }
+
+    bool exportCancelled()
+    {
+        auto* me = juce::Thread::getCurrentThread();
+        return me != nullptr && me->threadShouldExit();
+    }
+
+    /** Restores the plugin's settings and starts it up for an export. Some plugins take minutes for that (a big sample library
+        loading), and the exporting thread has to stay able to stop: so the work runs on a helper thread that is waited for in
+        short slices. When the export is cancelled meanwhile the helper is left to finish by itself, and the plugin is released on
+        the message thread afterwards. Returns null when cancelled. */
+    std::shared_ptr<juce::AudioPluginInstance> startForExport (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& state,
+                                                               std::function<void (juce::AudioPluginInstance&)> prepare)
+    {
+        std::shared_ptr<juce::AudioPluginInstance> keep (inst.release());
+        auto finished = std::make_shared<std::atomic<bool>> (false);
+        const auto name = keep->getName();
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        std::thread ([keep, finished, state, prepare = std::move (prepare)] {
+            auto* p = keep.get();
+            p->setNonRealtime (true);   // an export: plugins with a separate "render" quality (or other offline behaviour) switch to it
+            restorePluginState (*p, state);
+            prepare (*p);
+            finished->store (true);
+            // the last reference goes on the message thread: plugins are not made to be destroyed anywhere else
+            juce::MessageManager::callAsync ([keep] {});
+        }).detach();
+        while (! finished->load())
+        {
+            if (exportCancelled()) return nullptr;
+            juce::Thread::sleep (50);
+        }
+        juce::Logger::writeToLog ("Plugin \"" + name + "\": settings restored and started in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - t0)) + " ms (export)");
+        return keep;
     }
 }
 
@@ -102,10 +138,9 @@ std::shared_ptr<AmpRig> makeOfflineRig (const juce::ValueTree& t, double sr, int
         juce::String err;
         auto inst = host->createBlocking (c[rig::ids::desc].toString(), sr, block, err);
         if (inst == nullptr) { warnings.add ("Plugin \"" + name + "\" could not be loaded" + (err.isNotEmpty() ? ": " + err : juce::String()) + "; it was skipped."); continue; }
-        inst->setNonRealtime (true);   // an export: plugins with a separate "render" quality (or other offline behaviour) switch to it
-        restorePluginState (*inst, c[rig::ids::state].toString());
-        preparePlugin (*inst, sr, block);
-        rig->setPlugin (slot, std::shared_ptr<juce::AudioPluginInstance> (inst.release()));
+        auto ready = startForExport (std::move (inst), c[rig::ids::state].toString(), [sr, block] (juce::AudioPluginInstance& p) { preparePlugin (p, sr, block); });
+        if (ready == nullptr) break;   // cancelled
+        rig->setPlugin (slot, ready);
     }
     {
         // take over the model now, so the rig reports its latency before the first rendered block
@@ -139,10 +174,9 @@ std::shared_ptr<InsertChain> makeOfflineInserts (const juce::ValueTree& track, d
         juce::String err;
         auto inst = host->createBlocking (c[rig::ids::desc].toString(), sr, block, err);
         if (inst == nullptr) { warnings.add ("Insert \"" + name + "\" could not be loaded" + (err.isNotEmpty() ? ": " + err : juce::String()) + "; it was skipped."); continue; }
-        inst->setNonRealtime (true);   // an export: see makeOfflineRig
-        restorePluginState (*inst, c[rig::ids::state].toString());
-        preparePlugin (*inst, sr, block, true);
-        chain->setPlugin (slot, std::shared_ptr<juce::AudioPluginInstance> (inst.release()));
+        auto ready = startForExport (std::move (inst), c[rig::ids::state].toString(), [sr, block] (juce::AudioPluginInstance& p) { preparePlugin (p, sr, block, true); });
+        if (ready == nullptr) break;   // cancelled
+        chain->setPlugin (slot, ready);
         chain->bypass[(size_t) slot] = (bool) c[rig::ids::bypass];
         chain->sidechainId[(size_t) slot] = c[rig::ids::sidechain].toString();
         order[(size_t) count++] = slot;
@@ -162,15 +196,14 @@ std::shared_ptr<InstrumentSlot> makeOfflineInstrument (const juce::ValueTree& tr
     juce::String err;
     auto inst = host->createBlocking (desc, sr, block, err);
     if (inst == nullptr) { warnings.add ("Instrument \"" + name + "\" could not be loaded" + (err.isNotEmpty() ? ": " + err : juce::String()) + "."); return nullptr; }
-    inst->setNonRealtime (true);   // an export: see makeOfflineRig
-    restorePluginState (*inst, node[rig::ids::state].toString());
     const int aux = juce::jlimit (0, 15, (int) node[rig::ids::auxOutputs]);
-    preparePlugin (*inst, sr, block, false, aux);
+    auto ready = startForExport (std::move (inst), node[rig::ids::state].toString(), [sr, block, aux] (juce::AudioPluginInstance& p) { preparePlugin (p, sr, block, false, aux); });
+    if (ready == nullptr) return nullptr;   // cancelled
     auto slot = std::make_shared<InstrumentSlot>();
     slot->auxOutputs = aux;
     slot->prepare (sr, block);
     slot->bypassed = (bool) node[rig::ids::bypass];
-    slot->setPlugin (std::shared_ptr<juce::AudioPluginInstance> (inst.release()));
+    slot->setPlugin (ready);
     return slot;
 }
 

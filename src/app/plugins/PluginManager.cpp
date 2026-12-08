@@ -1127,10 +1127,14 @@ std::unique_ptr<juce::AudioPluginInstance> PluginManager::createBlocking (const 
         return inst;
     }
 
-    struct Shared { juce::WaitableEvent done; std::unique_ptr<juce::AudioPluginInstance> inst; juce::String err; };
+    // A worker thread (an export) that is asked to stop must not be kept waiting for the plugin to load.
+    auto* me = juce::Thread::getCurrentThread();
+    if (me != nullptr && me->threadShouldExit()) { error = "Cancelled."; return nullptr; }
+
+    struct Shared { juce::WaitableEvent done; std::unique_ptr<juce::AudioPluginInstance> inst; juce::String err; std::atomic<bool> abandoned { false }; };
     auto shared = std::make_shared<Shared>();
     juce::MessageManager::callAsync ([this, d, sr, bs, shared, token = std::weak_ptr<bool> (alive)] {
-        if (token.expired()) { shared->done.signal(); return; }
+        if (token.expired() || shared->abandoned.load()) { shared->done.signal(); return; }
         fx::PluginActivity activity (d.name, d.fileOrIdentifier, "loading");
         formats.createPluginInstanceAsync (d, sr, bs, [shared, d] (std::unique_ptr<juce::AudioPluginInstance> inst, const juce::String& err) {
             fx::registerPluginInstance (inst.get(), d.name, d.fileOrIdentifier);
@@ -1139,7 +1143,11 @@ std::unique_ptr<juce::AudioPluginInstance> PluginManager::createBlocking (const 
             shared->done.signal();
         });
     });
-    if (! shared->done.wait (60000)) { error = "Timed out loading \"" + d.name + "\"."; return nullptr; }
+    for (int waited = 0; ! shared->done.wait (100); waited += 100)
+    {
+        if (me != nullptr && me->threadShouldExit()) { shared->abandoned = true; error = "Cancelled."; return nullptr; }
+        if (waited >= 600000) { shared->abandoned = true; error = "Timed out loading \"" + d.name + "\"."; return nullptr; }
+    }
     error = shared->err;
     return std::move (shared->inst);
 }

@@ -20,7 +20,7 @@ namespace
             result = exportAudio (tracks, mediaBundle, cache, settings, [this] (double p) {
                 setProgress (p);
                 return ! threadShouldExit();
-            });
+            }, [this] (const juce::String& m) { setStatusMessage (m); });
         }
 
         void threadComplete (bool userPressedCancel) override
