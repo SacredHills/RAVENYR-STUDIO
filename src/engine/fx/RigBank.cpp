@@ -32,6 +32,16 @@ namespace
     std::shared_ptr<juce::AudioPluginInstance> startForExport (std::shared_ptr<juce::AudioPluginInstance> keep, const juce::String& state,
                                                                std::function<void (juce::AudioPluginInstance&)> prepare, bool prepareFirst = false)
     {
+        if (juce::MessageManager::getInstance()->isThisTheMessageThread())
+        {
+            // not an export worker (no progress window to cancel from): nothing to wait on, and a helper thread could
+            // not get the message thread it may need to restore the settings
+            keep->setNonRealtime (true);
+            if (prepareFirst) prepare (*keep);
+            restorePluginState (*keep, state);
+            if (! prepareFirst) prepare (*keep);
+            return keep;
+        }
         auto finished = std::make_shared<std::atomic<bool>> (false);
         const auto name = keep->getName();
         const double t0 = juce::Time::getMillisecondCounterHiRes();
