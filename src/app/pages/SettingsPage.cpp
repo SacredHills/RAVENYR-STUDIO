@@ -43,6 +43,17 @@ SettingsPage::SettingsPage (EngineHost& h, ProjectDocument& d, juce::PropertiesF
     };
     addAndMakeVisible (revealLogs);
 
+    mcpToggle.setToggleState (settings.getBoolValue ("mcpEnabled", false), juce::dontSendNotification);
+    mcpToggle.onClick = [this] {
+        const bool on = mcpToggle.getToggleState();
+        settings.setValue ("mcpEnabled", on);
+        if (onMcpToggled) mcpStatus.setText (onMcpToggled (on), juce::dontSendNotification);
+    };
+    addAndMakeVisible (mcpToggle);
+    styleLabel (mcpStatus, 12.0f);
+    mcpStatus.setMinimumHorizontalScale (1.0f);
+    addAndMakeVisible (mcpStatus);
+
     for (auto* b : { &generalTab, &pluginsTab })
     {
         b->setClickingTogglesState (false);
@@ -69,7 +80,7 @@ void SettingsPage::showTab (int t)
     pluginsTab.setToggleState (tab == 1, juce::dontSendNotification);
     for (juce::Component* c : { (juce::Component*) &selectorViewport, (juce::Component*) &autosaveLabel, (juce::Component*) &backupsLabel,
                                 (juce::Component*) &logLabel, (juce::Component*) &autosaveCombo, (juce::Component*) &backupsSlider,
-                                (juce::Component*) &revealLogs })
+                                (juce::Component*) &revealLogs, (juce::Component*) &mcpToggle, (juce::Component*) &mcpStatus })
         c->setVisible (tab == 0);
     if (pluginPanel != nullptr) pluginPanel->setVisible (tab == 1);
     resized();
@@ -118,7 +129,7 @@ void SettingsPage::resized()
     if (pluginPanel != nullptr) pluginPanel->setBounds (r.reduced (8).withTrimmedTop (24));
     audioBox = r.removeFromLeft (juce::jmin (640, r.getWidth() * 3 / 5));
     r.removeFromLeft (16);
-    appBox = r.removeFromTop (270);
+    appBox = r.removeFromTop (400);
 
     auto a = audioBox.reduced (8).withTrimmedTop (24);
     selectorViewport.setBounds (a);
@@ -133,5 +144,8 @@ void SettingsPage::resized()
     p.removeFromTop (10);
     logLabel.setBounds (p.removeFromTop (36));
     revealLogs.setBounds (p.removeFromTop (28).withWidth (160));
+    p.removeFromTop (16);
+    mcpToggle.setBounds (p.removeFromTop (26));
+    mcpStatus.setBounds (p.removeFromTop (60));
 }
 } // namespace ff

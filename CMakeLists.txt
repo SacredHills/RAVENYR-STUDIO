@@ -95,6 +95,9 @@ target_sources(ff_core PRIVATE
     src/core/Timeline.cpp
     src/core/MidiClip.cpp
     src/core/Automation.cpp
+    src/core/AudioAnalysis.cpp
+    src/core/QuantizePlan.cpp
+    src/core/McpServer.cpp
     src/core/TabModel.cpp
     src/core/Exercises.cpp
     src/core/GuitarPro.cpp
@@ -189,6 +192,7 @@ target_sources(Ravenyr PRIVATE
     src/app/TransportBar.cpp
     src/app/SessionController.cpp
     src/app/ExportDialog.cpp
+    src/app/DawTools.cpp
     src/app/pages/arrange/ArrangeView.cpp
     src/app/pages/arrange/PianoRoll.cpp
     src/app/pages/tabs/TabEditor.cpp
@@ -245,6 +249,7 @@ if(FF_BUILD_TESTS)
         tests/RawAudioTests.cpp
         tests/BuiltinPluginTests.cpp
         tests/MidiAutomationTests.cpp
+        tests/McpTests.cpp
         tests/PerfProbe.cpp)
     target_link_libraries(ff_tests PRIVATE ff_core juce::juce_recommended_config_flags)
     target_compile_definitions(ff_tests PRIVATE FF_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")

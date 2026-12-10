@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "DawTools.h"
 #include "AppInfo.h"
 #include "WinElevation.h"
 #include "GlobalKeys.h"
@@ -204,11 +205,26 @@ MainComponent::MainComponent (juce::PropertiesFile& s) : settings (s)
     updateTitleAndStatus();
     setSize (1440, 900);
     startTimerHz (4);
+
+    // the AI assistant (MCP) server: only when the person switched it on
+    mcp = std::make_unique<McpServer> ("ravenyr", FF_VERSION_STRING,
+        "RAVENYR STUDIO is a DAW. Use list_tracks / analyze_tracks to look before you change anything, change little at a time, and tell the user what you did "
+        "(every change can be taken back with undo). You cannot hear: say so when a decision needs ears, and rely on the measurements.");
+    registerDawTools (*mcp, *doc, *session);
+    auto applyMcp = [this] (bool on) -> juce::String {
+        if (! on) { mcp->stop(); return "Off."; }
+        const int port = settings.getIntValue ("mcpPort", 7117);
+        if (! mcp->start (port)) return "Could not start: port " + juce::String (port) + " is in use.";
+        return "On: http://127.0.0.1:" + juce::String (port) + "/mcp (this computer only). In Claude Code: claude mcp add --transport http ravenyr http://127.0.0.1:" + juce::String (port) + "/mcp";
+    };
+    settingsPage->onMcpToggled = applyMcp;
+    if (settings.getBoolValue ("mcpEnabled", false)) settingsPage->setMcpStatus (applyMcp (true));
 }
 
 MainComponent::~MainComponent()
 {
     stopTimer();
+    mcp.reset();   // before the project it works on
     globalkeys::uninstall();
 #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (nullptr);

@@ -4,6 +4,7 @@
 #include "StudioLookAndFeel.h"
 #include "EngineHost.h"
 #include "ProjectDocument.h"
+#include "core/McpServer.h"
 #include "TransportBar.h"
 #include "SessionController.h"
 #include "ExportDialog.h"
@@ -98,6 +99,7 @@ private:
     EngineHost host;
     std::unique_ptr<PluginManager> pluginManager;
     juce::Rectangle<int> logoArea;   // before the session: rigs load plugins through it
+    std::unique_ptr<McpServer> mcp;
     std::unique_ptr<ProjectDocument> doc;
     std::unique_ptr<SessionController> session;
 

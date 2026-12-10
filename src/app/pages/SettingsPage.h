@@ -17,6 +17,9 @@ public:
     /** The Plugins part of the settings (folders to scan, the plugin list), from the plugin manager. */
     void setPluginPanel (std::unique_ptr<juce::Component>);
     void showTab (int tab);   // 0: audio & projects, 1: plugins
+    /** The "AI assistant" switch: called with the new state, returns the line to show under it (the address to connect to, or why it could not start). */
+    std::function<juce::String (bool)> onMcpToggled;
+    void setMcpStatus (const juce::String& text) { mcpStatus.setText (text, juce::dontSendNotification); }
 
 private:
     EngineHost& host;
@@ -28,6 +31,8 @@ private:
     juce::ComboBox autosaveCombo;
     juce::Slider backupsSlider;
     juce::TextButton revealLogs { "Show log folder" };
+    juce::ToggleButton mcpToggle { "Let an AI assistant use this project (MCP server)" };
+    juce::Label mcpStatus;
     juce::Rectangle<int> audioBox, appBox, welcomeBox;
     bool welcome = false;
     juce::TextButton generalTab { "Audio & Projects" }, pluginsTab { "Plugins" };
