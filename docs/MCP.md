@@ -19,10 +19,15 @@ Connect Claude Code: `claude mcp add --transport http ravenyr http://127.0.0.1:7
 | `analyze_tracks` | Peak, RMS, LUFS, crest, stereo correlation, six-band tonal balance per track and for the sum |
 | `timing_report` | Finds drum hits, reports how far each is from the grid (ms) |
 | `quantize_audio` | Lines a multitrack kit up to the grid (preview by default, `apply: true` to do it) |
+| `move_clip`, `split_clip`, `trim_clip`, `delete_clip`, `set_clip` | Edit audio clips: move (in time or onto another track), cut, change the edges, remove, clip gain / fades / mute |
+| `list_plugins`, `list_inserts` | What can be added, and what is on a track (with every parameter's value and range) |
+| `add_insert`, `set_insert_params`, `remove_insert` | Plugins on a track or the master: add (RAVENYR's own or scanned VST3 / AU), change settings, bypass, remove |
+| `add_track` | An empty FX (return) or bus track |
 | `undo`, `redo` | Take changes back |
 
 Every change is one undo step. `analyze_tracks` measures the clips with fader, pan, mute and solo applied; it does not
-include plugins, amp rigs or instrument / MIDI tracks.
+include plugins, amp rigs or instrument / MIDI tracks. The clip tools work on audio clips only. `set_insert_params` needs the
+plugin to be loaded (a third-party plugin loads in the background after `add_insert`).
 
 ## Safety
 
