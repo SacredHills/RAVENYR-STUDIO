@@ -1,5 +1,6 @@
 #include "AudioAnalysis.h"
 #include <juce_dsp/juce_dsp.h>
+#include <algorithm>
 #include <cmath>
 
 namespace ff::analysis
@@ -113,7 +114,7 @@ Levels measure (const float* l, const float* r, size_t n, double fs)
     int frames = 0;
     const size_t hop = size / 2, maxFrames = 400;   // long files: 400 frames spread over the whole thing
     const size_t total = n >= (size_t) size ? (n - (size_t) size) / hop + 1 : 1;
-    const size_t stride = juce::jmax<size_t> (1, total / maxFrames);
+    const size_t stride = std::max<size_t> (1, total / maxFrames);
     for (size_t f = 0; f < total; f += stride)
     {
         const size_t pos = f * hop;
@@ -148,7 +149,7 @@ std::vector<double> detectHits (const float* x, size_t n, double fs, double sens
     std::vector<double> hits;
     if (x == nullptr || n == 0 || fs <= 0) return hits;
     sensitivity = juce::jlimit (0.0, 1.0, sensitivity);
-    const size_t hop = juce::jmax<size_t> (1, (size_t) std::llround (fs * 0.001));   // 1 ms
+    const size_t hop = std::max<size_t> (1, (size_t) std::llround (fs * 0.001));   // 1 ms
     const size_t frames = n / hop;
     if (frames < 20) return hits;
 
@@ -165,7 +166,7 @@ std::vector<double> detectHits (const float* x, size_t n, double fs, double sens
 
     const double thresholdDb = 18.0 - 10.0 * sensitivity;                         // a hit rises this far above what came just before
     const double floorLin = globalPeak * std::pow (10.0, (-30.0 - 22.0 * sensitivity) / 20.0);   // and is not just the noise floor
-    const size_t refractory = juce::jmax<size_t> (1, (size_t) std::llround (minGap * 1000.0));
+    const size_t refractory = std::max<size_t> (1, (size_t) std::llround (minGap * 1000.0));
     size_t lastHit = 0;
     bool haveHit = false;
     for (size_t k = 14; k + 1 < frames; ++k)
