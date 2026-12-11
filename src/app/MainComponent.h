@@ -12,6 +12,7 @@
 #include "pages/TunerPanel.h"
 #include "pages/MetronomePanel.h"
 #include "ToolWindow.h"
+#include "QuantizeDialog.h"
 #include "tone3000/Tone3000Panel.h"
 #include "plugins/PluginManager.h"
 #include "pages/MixerPage.h"
@@ -109,7 +110,9 @@ private:
     std::unique_ptr<StudioPage> studioPage;
     std::unique_ptr<TunerPanel> tunerPanel;
     std::unique_ptr<MetronomePanel> metronomePanel;
-    std::unique_ptr<ToolWindow> tunerWindow, metronomeWindow, projectWindow;
+    std::unique_ptr<ToolWindow> tunerWindow, metronomeWindow, projectWindow, quantizeWindow;
+    std::unique_ptr<QuantizeDialog> quantizeDialog;
+    void openQuantize();
     struct RigWindow { std::unique_ptr<RigEditor> editor; std::unique_ptr<ToolWindow> window; };
     std::map<juce::String, RigWindow> rigWindows;   // by track id
     void openRigWindow (juce::ValueTree track);

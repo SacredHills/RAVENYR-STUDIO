@@ -1,0 +1,55 @@
+#pragma once
+#include <atomic>
+#include <juce_gui_extra/juce_gui_extra.h>
+#include "ProjectDocument.h"
+#include "Widgets.h"
+#include "core/McpServer.h"
+
+namespace ff
+{
+/** Line a recorded multitrack kit up to the grid. The same engine an AI assistant uses over MCP (the dialog just calls the `quantize_audio` tool):
+    pick the tracks that move, the track(s) whose hits decide where, and the tracks that a cut must never go through; Analyze shows how much would
+    change, Apply does it as one undo step. */
+class QuantizeDialog : public juce::Component
+{
+public:
+    QuantizeDialog (ProjectDocument&, McpServer&, juce::PropertiesFile&);
+    ~QuantizeDialog() override;
+    /** Re-reads the track list (call when the window is shown). */
+    void refresh();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    struct Row : public juce::Component
+    {
+        Row (QuantizeDialog&, juce::String id, juce::String name);
+        void resized() override;
+        juce::String id, name;
+        juce::Label label;
+        juce::ToggleButton move, find, protect;
+    };
+
+    ProjectDocument& doc;
+    McpServer& server;
+    juce::PropertiesFile& settings;
+    juce::Label headMove, headFind, headProtect, intro, result;
+    juce::OwnedArray<Row> rows;
+    juce::Component rowHolder;
+    juce::Viewport viewport;
+    juce::ComboBox grid;
+    juce::ToggleButton triplet { "Triplets" };
+    struct Knob { juce::Label label; juce::Slider slider; };
+    Knob tolerance, maxShift, strength, sensitivity, fade;
+    juce::TextButton analyzeButton { "Analyze" }, applyButton { "Apply" };
+    std::atomic<bool> busy { false };
+    std::map<juce::String, std::array<bool, 3>> remembered;   // by track id: move, find, protect
+
+    juce::var buildArgs (bool apply) const;
+    void run (bool apply);
+    void showResult (const juce::var&, bool applied);
+    void setBusy (bool);
+    void autoPick (Row&, bool anySnare);
+    void saveChoices();
+};
+}

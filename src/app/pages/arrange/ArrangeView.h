@@ -367,6 +367,7 @@ public:
     void updateScrollBars();
     void repaintAll();
     void showError (const juce::String& title, const juce::String& message);
+    std::function<void()> onQuantizeRequested;   // the toolbar's Quantize button
     std::function<void()> onExportRequested;   // the export bar's "Export this range..."
     void renameDialog (const juce::String& title, const juce::String& current, std::function<void (juce::String)> onDone);
     juce::Rectangle<int> lanesArea() const { return canvas.getBounds(); }
@@ -386,7 +387,7 @@ private:
     juce::Slider zoomSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };   // zoom out ... in (logarithmic), bottom-right corner
     ContextButton addTrackButton { "+ Track" };
     juce::TextButton importButton { "Import" },
-        fitButton { "Fit" }, followButton { "Follow" }, sliceButton { "Slice" }, autoButton { "Automation" }, tempoButton { "Tempo Track" };
+        fitButton { "Fit" }, followButton { "Follow" }, sliceButton { "Slice" }, autoButton { "Automation" }, tempoButton { "Tempo Track" }, quantizeButton { "Quantize" };
     juce::TextButton mixerButton { "Mixer" };   // pops the mixer up under the tracks
     std::unique_ptr<MiniMixer> miniMixer;
     struct MixerBar : juce::Component

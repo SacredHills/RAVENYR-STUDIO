@@ -155,6 +155,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s) : settings (s)
     session->rigs().onPluginRemoved = [this] (juce::AudioPluginInstance* p) { if (pluginManager != nullptr) pluginManager->closeEditor (p); };
     settingsPage->setPluginPanel (pluginManager->createManagerPanel());
     pluginManager->onShowManager = [this] { showSection (settingsSection); settingsPage->showTab (1); };
+    studioPage->arrange.onQuantizeRequested = [this] { openQuantize(); };
     studioPage->arrange.onExportRequested = [this] { ExportDialog::show (this, *doc, *session, host, settings); };
     effectsPage->setPluginManager (pluginManager.get());
     session->plugins = pluginManager.get();
@@ -248,6 +249,8 @@ MainComponent::~MainComponent()
     t3kClient.reset();
     milestonePages.clear();
     projectWindow.reset();
+    quantizeWindow.reset();
+    quantizeDialog.reset();
     studioPage.reset();
     rigWindows.clear();
     t3kWindow.reset();
@@ -683,6 +686,15 @@ void MainComponent::openTuner()
         tunerWindow = std::make_unique<ToolWindow> ("Tuner", *tunerPanel, 620, 480, settings, "tunerWindow");
     tunerPanel->refreshInputs();
     tunerWindow->showFront();
+}
+
+void MainComponent::openQuantize()
+{
+    if (quantizeDialog == nullptr) quantizeDialog = std::make_unique<QuantizeDialog> (*doc, *mcp, settings);
+    if (quantizeWindow == nullptr)
+        quantizeWindow = std::make_unique<ToolWindow> ("Quantize drums", *quantizeDialog, 640, 640, settings, "quantizeWindow");
+    quantizeDialog->refresh();
+    quantizeWindow->showFront();
 }
 
 void MainComponent::openProjectSheet()

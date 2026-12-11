@@ -192,6 +192,7 @@ target_sources(Ravenyr PRIVATE
     src/app/TransportBar.cpp
     src/app/SessionController.cpp
     src/app/ExportDialog.cpp
+    src/app/QuantizeDialog.cpp
     src/app/DawTools.cpp
     src/app/pages/arrange/ArrangeView.cpp
     src/app/pages/arrange/PianoRoll.cpp

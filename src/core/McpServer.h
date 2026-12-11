@@ -36,6 +36,11 @@ public:
         public so tests can drive the protocol without a socket.) */
     juce::String handleMessage (const juce::String& body);
 
+    /** Runs one tool by name, the way an assistant's call would (the app's own panels use this so that they and the assistant do exactly the same
+        thing). Call it from a background thread, not the message thread: a tool may wait for the message thread. Throws std::runtime_error
+        with the tool's message when the tool refuses or the name is unknown. */
+    juce::var callTool (const juce::String& toolName, const juce::var& arguments);
+
     /** Runs `fn` on the app's message thread and waits for it (any exception it throws comes back to the caller). */
     static void onMessageThread (std::function<void()> fn);
 

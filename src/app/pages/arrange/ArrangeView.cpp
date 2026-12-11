@@ -2485,6 +2485,9 @@ ArrangeView::ArrangeView (ProjectDocument& d, EngineHost& h, SessionController& 
         resized();
         repaintAll();
     };
+    quantizeButton.setTooltip ("Quantize: line a recorded drum kit up to the grid. Pick the tracks that move and the track whose hits decide where, "
+                               "see what would change, then apply it (one undo step).");
+    quantizeButton.onClick = [this] { if (onQuantizeRequested) onQuantizeRequested(); };
     styleToggle (allMute, palette::accent, "Mute every track (click again to unmute them all)");
     styleToggle (allSolo, palette::warn, "Solo every track (click again to clear all solos)");
     allMute.onClick = [this] {
@@ -2505,7 +2508,7 @@ ArrangeView::ArrangeView (ProjectDocument& d, EngineHost& h, SessionController& 
     addAndMakeVisible (allSolo);
     addChildComponent (masterLane);
     addChildComponent (masterHeader);
-    for (auto* b : { &followButton, &sliceButton, &autoButton, &tempoButton })
+    for (auto* b : { &followButton, &sliceButton, &autoButton, &tempoButton, (juce::TextButton*) &quantizeButton })
     {
         b->setWantsKeyboardFocus (false);
         addAndMakeVisible (b);
@@ -2879,6 +2882,8 @@ void ArrangeView::resized()
     followButton.setBounds (tb.removeFromLeft (70));
     tb.removeFromLeft (6);
     tempoButton.setBounds (tb.removeFromLeft (104));
+    tb.removeFromLeft (6);
+    quantizeButton.setBounds (tb.removeFromLeft (84));
     tb.removeFromLeft (6);
     mixerButton.setBounds (tb.removeFromLeft (70));
     {

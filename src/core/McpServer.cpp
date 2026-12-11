@@ -21,6 +21,17 @@ McpServer::~McpServer() { stop(); }
 
 void McpServer::addTool (Tool t) { const juce::ScopedLock sl (toolLock); tools.push_back (std::move (t)); }
 
+juce::var McpServer::callTool (const juce::String& toolName, const juce::var& arguments)
+{
+    std::function<juce::var (const juce::var&)> fn;
+    {
+        const juce::ScopedLock sl (toolLock);
+        for (auto& t : tools) if (t.name == toolName) fn = t.run;
+    }
+    if (! fn) throw std::runtime_error (("No tool called " + toolName).toStdString());
+    return fn (arguments);
+}
+
 bool McpServer::start (int port)
 {
     stop();
