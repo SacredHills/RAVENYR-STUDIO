@@ -175,6 +175,14 @@ public:
             // a run of hits that belong to the previous hit are not pulled into the gesture
             const auto cs2 = quantize::cuts (plan, { 1.0, 1.003, 1.01, 2.0 }, 0.015, 0.006);
             expect (cs2[0].hit > 1.5, "the previous hit's own flam is not part of this gesture");
+            // a tom struck 81 ms before the snare (a fill) is still part of the gesture; the cut goes in front of it
+            std::vector<quantize::HitPlan> plan3 (2);
+            plan3[0].time = 40.0;  plan3[0].shift = 0.0;
+            plan3[1].time = 46.682; plan3[1].shift = 0.042;   // the snare moves 42 ms later; the tom before it must move with it
+            const auto cs3 = quantize::cuts (plan3, { 40.0, 46.601, 46.682 }, 0.015, 0.006);
+            expectEquals ((int) cs3.size(), 1);
+            expectWithinAbsoluteError (cs3[0].hit, 46.601, 1.0e-12);
+            expect (cs3[0].time < 46.601, "the cut is in front of the tom, not 59 ms into its ring");
         }
 
         beginTest ("no hole at a cut, however little room there is in front of the hit");
