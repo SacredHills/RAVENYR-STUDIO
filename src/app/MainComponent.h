@@ -112,7 +112,7 @@ private:
     std::unique_ptr<MetronomePanel> metronomePanel;
     std::unique_ptr<ToolWindow> tunerWindow, metronomeWindow, projectWindow, quantizeWindow;
     std::unique_ptr<QuantizeDialog> quantizeDialog;
-    void openQuantize();
+    void openQuantize (bool inLoopRange);
     struct RigWindow { std::unique_ptr<RigEditor> editor; std::unique_ptr<ToolWindow> window; };
     std::map<juce::String, RigWindow> rigWindows;   // by track id
     void openRigWindow (juce::ValueTree track);

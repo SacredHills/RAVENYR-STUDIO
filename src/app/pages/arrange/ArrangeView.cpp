@@ -1005,6 +1005,14 @@ void Ruler::mouseDown (const juce::MouseEvent& e)
             });
             return;
         }
+        if (! exportDrag && e.mods.isPopupMenu())
+        {
+            juce::PopupMenu m;
+            m.addItem (1, "Quantize the selected tracks in this range...", owner.hasLoopRange());
+            juce::Component::SafePointer<Ruler> safe (this);
+            m.showMenuAsync ({}, [safe] (int r) { if (safe != nullptr && r == 1 && safe->owner.onQuantizeRequested) safe->owner.onQuantizeRequested (true); });
+            return;
+        }
         loopDrag = loopHit ((float) e.x, exportDrag);
         loopA0 = prop (tr, startId (exportDrag));
         loopB0 = prop (tr, endId (exportDrag));
@@ -2324,6 +2332,8 @@ void TimelineCanvas::showClipMenu (juce::ValueTree clip)
     m.addItem (5, "Normalize clip gain");
     m.addItem (6, "Reset clip gain", ! juce::exactlyEqual (prop (clip, ids::gainDb), 0.0));
     m.addItem (7, "Rename...");
+    if (isAudioTrack (clip.getParent()))
+        m.addItem (20, owner.hasLoopRange() ? "Quantize the selected tracks in the loop range..." : "Quantize the selected tracks...");
     if (midiclip::isMidiClip (clip))
     {
         m.addItem (8, "Edit MIDI...  (double-click)");
@@ -2352,6 +2362,7 @@ void TimelineCanvas::showClipMenu (juce::ValueTree clip)
         else if (r == 2) o.duplicateSelection();
         else if (r == 3) o.deleteSelection();
         else if (r == 4) { um.beginNewTransaction ("Mute clip"); o.doc.set (clip, ids::muted, ! (bool) clip[ids::muted]); }
+        else if (r == 20 && o.onQuantizeRequested) o.onQuantizeRequested (true);
         else if (r == 8) o.openMidiEditor (clip);
         else if (r == 9) o.exportMidi (clip);
         else if (r == 10) o.combineMidiClips();
@@ -2391,6 +2402,7 @@ void TimelineCanvas::showLaneMenu (int trackIndex, double time)
     m.addItem (1, "Paste at playhead (Ctrl+V)", true);
     m.addItem (2, "Import audio here...");
     m.addItem (3, "Add marker here");
+    m.addItem (9, owner.hasLoopRange() ? "Quantize the selected tracks in the loop range..." : "Quantize the selected tracks...");
     const auto laneTrack = owner.trackAtIndex (trackIndex);
     if (isInstrumentTrack (laneTrack)) m.addItem (7, "New MIDI clip here  (double-click)");
     m.addSeparator();
@@ -2410,6 +2422,7 @@ void TimelineCanvas::showLaneMenu (int trackIndex, double time)
             o.doc.markers().appendChild (createMarker ("Marker " + juce::String (o.doc.markers().getNumChildren() + 1), o.geo.snap (time)),
                                          &o.doc.undo());
         }
+        else if (r == 9 && o.onQuantizeRequested) o.onQuantizeRequested (true);
         else if (r == 4) o.addTrack();
         else if (r == 5) o.session.addTrack ({}, -1, TrackKind::bus);
         else if (r == 6) o.session.addTrack ({}, -1, TrackKind::fx);
@@ -2487,7 +2500,7 @@ ArrangeView::ArrangeView (ProjectDocument& d, EngineHost& h, SessionController& 
     };
     quantizeButton.setTooltip ("Quantize: line a recorded drum kit up to the grid. Pick the tracks that move and the track whose hits decide where, "
                                "see what would change, then apply it (one undo step).");
-    quantizeButton.onClick = [this] { if (onQuantizeRequested) onQuantizeRequested(); };
+    quantizeButton.onClick = [this] { if (onQuantizeRequested) onQuantizeRequested (false); };
     styleToggle (allMute, palette::accent, "Mute every track (click again to unmute them all)");
     styleToggle (allSolo, palette::warn, "Solo every track (click again to clear all solos)");
     allMute.onClick = [this] {

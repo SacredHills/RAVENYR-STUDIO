@@ -37,6 +37,15 @@ QuantizeDialog::QuantizeDialog (ProjectDocument& d, McpServer& s, juce::Properti
     viewport.setScrollBarsShown (true, false);
     addAndMakeVisible (viewport);
 
+    rangeLabel.setText ("Where", juce::dontSendNotification);
+    styleLabel (rangeLabel, 13.0f, palette::textDim);
+    range.addItem ("The whole song", 1);
+    range.addItem ("The loop range on the ruler", 2);
+    range.setSelectedId (1, juce::dontSendNotification);
+    range.onChange = [this] { applyButton.setEnabled (false); };
+    addAndMakeVisible (rangeLabel);
+    addAndMakeVisible (range);
+
     grid.addItem ("1/4 (beat)", 4);
     grid.addItem ("1/8", 8);
     grid.addItem ("1/16", 16);
@@ -80,11 +89,45 @@ QuantizeDialog::QuantizeDialog (ProjectDocument& d, McpServer& s, juce::Properti
     for (auto* b : { (juce::Component*) &grid, (juce::Component*) &triplet }) (void) b;
     grid.onChange = [this] { settings.setValue ("qzGrid", grid.getSelectedId()); applyButton.setEnabled (false); };
     triplet.onClick = [this] { settings.setValue ("qzTriplet", triplet.getToggleState()); applyButton.setEnabled (false); };
-    setSize (640, 640);
+    setSize (640, 680);
     refresh();
 }
 
 QuantizeDialog::~QuantizeDialog() = default;
+
+static juce::String clock (double t)
+{
+    const int m = (int) (t / 60.0);
+    return juce::String (m) + ":" + juce::String (t - m * 60.0, 1).paddedLeft ('0', 4);
+}
+
+void QuantizeDialog::readLoopRange()
+{
+    auto t = doc.transport();
+    rangeStart = (double) t[project::ids::loopStart];
+    rangeEnd = (double) t[project::ids::loopEnd];
+    const bool has = rangeEnd > rangeStart + 0.01;
+    range.changeItemText (2, has ? "The loop range on the ruler  (" + clock (rangeStart) + " to " + clock (rangeEnd) + ")"
+                                 : juce::String ("The loop range on the ruler  (none drawn: drag in the ruler's top strip)"));
+    range.setItemEnabled (2, has);
+    if (! has && range.getSelectedId() == 2) range.setSelectedId (1, juce::dontSendNotification);
+}
+
+void QuantizeDialog::setScope (bool inLoopRange, const juce::Array<juce::ValueTree>& movers)
+{
+    refresh();
+    if (! movers.isEmpty())
+        for (auto* r : rows)
+        {
+            bool in = false;
+            for (auto& m : movers) in = in || m[ids::id].toString() == r->id;
+            r->move.setToggleState (in, juce::dontSendNotification);
+        }
+    if (inLoopRange && rangeEnd > rangeStart + 0.01) range.setSelectedId (2, juce::dontSendNotification);
+    else if (inLoopRange) result.setText ("There is no loop range yet. Drag in the top strip of the ruler to mark the part you want to fix, then right-click again. "
+                                          "For now this is set to the whole song.", juce::dontSendNotification);
+    saveChoices();
+}
 
 void QuantizeDialog::autoPick (Row& r, bool anySnare)
 {
@@ -103,6 +146,7 @@ void QuantizeDialog::saveChoices()
 void QuantizeDialog::refresh()
 {
     saveChoices();
+    readLoopRange();
     rows.clear();
     rowHolder.removeAllChildren();
     bool anySnare = false;
@@ -153,6 +197,7 @@ juce::var QuantizeDialog::buildArgs (bool apply) const
     o->setProperty ("strength", strength.slider.getValue() / 100.0);
     o->setProperty ("sensitivity", sensitivity.slider.getValue() / 100.0);
     o->setProperty ("crossfade_ms", fade.slider.getValue());
+    if (range.getSelectedId() == 2) { o->setProperty ("start", rangeStart); o->setProperty ("end", rangeEnd); }
     o->setProperty ("apply", apply);
     return juce::var (o);
 }
@@ -231,6 +276,12 @@ void QuantizeDialog::resized()
     for (auto* row : rows) { row->setBounds (0, y, w, 28); y += 28; }
     rowHolder.setSize (w, y);
     r.removeFromTop (10);
+    {
+        auto w = r.removeFromTop (28);
+        rangeLabel.setBounds (w.removeFromLeft (60));
+        range.setBounds (w);
+        r.removeFromTop (8);
+    }
     auto g = r.removeFromTop (28);
     grid.setBounds (g.removeFromLeft (150));
     g.removeFromLeft (10);

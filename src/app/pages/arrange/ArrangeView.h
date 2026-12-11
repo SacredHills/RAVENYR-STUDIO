@@ -367,7 +367,8 @@ public:
     void updateScrollBars();
     void repaintAll();
     void showError (const juce::String& title, const juce::String& message);
-    std::function<void()> onQuantizeRequested;   // the toolbar's Quantize button
+    std::function<void (bool inLoopRange)> onQuantizeRequested;   // the toolbar button (false) and the right-click menus (true: the selected tracks, in the loop range)
+    bool hasLoopRange() { auto t = doc.transport(); return (double) t[project::ids::loopEnd] > (double) t[project::ids::loopStart] + 0.01; }
     std::function<void()> onExportRequested;   // the export bar's "Export this range..."
     void renameDialog (const juce::String& title, const juce::String& current, std::function<void (juce::String)> onDone);
     juce::Rectangle<int> lanesArea() const { return canvas.getBounds(); }

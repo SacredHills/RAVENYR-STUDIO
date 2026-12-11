@@ -155,7 +155,7 @@ MainComponent::MainComponent (juce::PropertiesFile& s) : settings (s)
     session->rigs().onPluginRemoved = [this] (juce::AudioPluginInstance* p) { if (pluginManager != nullptr) pluginManager->closeEditor (p); };
     settingsPage->setPluginPanel (pluginManager->createManagerPanel());
     pluginManager->onShowManager = [this] { showSection (settingsSection); settingsPage->showTab (1); };
-    studioPage->arrange.onQuantizeRequested = [this] { openQuantize(); };
+    studioPage->arrange.onQuantizeRequested = [this] (bool inLoopRange) { openQuantize (inLoopRange); };
     studioPage->arrange.onExportRequested = [this] { ExportDialog::show (this, *doc, *session, host, settings); };
     effectsPage->setPluginManager (pluginManager.get());
     session->plugins = pluginManager.get();
@@ -688,12 +688,13 @@ void MainComponent::openTuner()
     tunerWindow->showFront();
 }
 
-void MainComponent::openQuantize()
+void MainComponent::openQuantize (bool inLoopRange)
 {
     if (quantizeDialog == nullptr) quantizeDialog = std::make_unique<QuantizeDialog> (*doc, *mcp, settings);
     if (quantizeWindow == nullptr)
         quantizeWindow = std::make_unique<ToolWindow> ("Quantize drums", *quantizeDialog, 640, 640, settings, "quantizeWindow");
-    quantizeDialog->refresh();
+    if (inLoopRange) quantizeDialog->setScope (true, session->selectedTracks);
+    else quantizeDialog->refresh();
     quantizeWindow->showFront();
 }
 

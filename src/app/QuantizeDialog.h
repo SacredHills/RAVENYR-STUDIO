@@ -17,6 +17,8 @@ public:
     ~QuantizeDialog() override;
     /** Re-reads the track list (call when the window is shown). */
     void refresh();
+    /** Opened from a right-click: the selected tracks move, and `inLoopRange` limits the edit to the loop range drawn on the ruler. */
+    void setScope (bool inLoopRange, const juce::Array<juce::ValueTree>& movers);
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -37,7 +39,9 @@ private:
     juce::OwnedArray<Row> rows;
     juce::Component rowHolder;
     juce::Viewport viewport;
-    juce::ComboBox grid;
+    juce::ComboBox grid, range;
+    juce::Label rangeLabel;
+    double rangeStart = 0.0, rangeEnd = 0.0;
     juce::ToggleButton triplet { "Triplets" };
     struct Knob { juce::Label label; juce::Slider slider; };
     Knob tolerance, maxShift, strength, sensitivity, fade;
@@ -51,5 +55,6 @@ private:
     void setBusy (bool);
     void autoPick (Row&, bool anySnare);
     void saveChoices();
+    void readLoopRange();
 };
 }
