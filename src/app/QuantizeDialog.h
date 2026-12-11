@@ -17,8 +17,9 @@ public:
     ~QuantizeDialog() override;
     /** Re-reads the track list (call when the window is shown). */
     void refresh();
-    /** Opened from a right-click: the selected tracks move, and `inLoopRange` limits the edit to the loop range drawn on the ruler. */
-    void setScope (bool inLoopRange, const juce::Array<juce::ValueTree>& movers);
+    /** Sets what the window works on. From the toolbar: nothing selected, the whole song. From a right-click (`fromMenu`): the tracks in `movers` move,
+        and the edit is limited to the selected clips (`hasSelection`, spanning selStart..selEnd) or else to the loop range drawn on the ruler. */
+    void setScope (bool fromMenu, bool hasSelection, double selStart, double selEnd, const juce::Array<juce::ValueTree>& movers);
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -41,7 +42,7 @@ private:
     juce::Viewport viewport;
     juce::ComboBox grid, range;
     juce::Label rangeLabel;
-    double rangeStart = 0.0, rangeEnd = 0.0;
+    double rangeStart = 0.0, rangeEnd = 0.0, selStart = 0.0, selEnd = 0.0;
     juce::ToggleButton triplet { "Triplets" };
     struct Knob { juce::Label label; juce::Slider slider; };
     Knob tolerance, maxShift, strength, sensitivity, fade;

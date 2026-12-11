@@ -2333,7 +2333,7 @@ void TimelineCanvas::showClipMenu (juce::ValueTree clip)
     m.addItem (6, "Reset clip gain", ! juce::exactlyEqual (prop (clip, ids::gainDb), 0.0));
     m.addItem (7, "Rename...");
     if (isAudioTrack (clip.getParent()))
-        m.addItem (20, owner.hasLoopRange() ? "Quantize the selected tracks in the loop range..." : "Quantize the selected tracks...");
+        m.addItem (20, owner.quantizeMenuText());
     if (midiclip::isMidiClip (clip))
     {
         m.addItem (8, "Edit MIDI...  (double-click)");
@@ -2402,7 +2402,7 @@ void TimelineCanvas::showLaneMenu (int trackIndex, double time)
     m.addItem (1, "Paste at playhead (Ctrl+V)", true);
     m.addItem (2, "Import audio here...");
     m.addItem (3, "Add marker here");
-    m.addItem (9, owner.hasLoopRange() ? "Quantize the selected tracks in the loop range..." : "Quantize the selected tracks...");
+    m.addItem (9, owner.quantizeMenuText());
     const auto laneTrack = owner.trackAtIndex (trackIndex);
     if (isInstrumentTrack (laneTrack)) m.addItem (7, "New MIDI clip here  (double-click)");
     m.addSeparator();
@@ -2875,6 +2875,28 @@ void ArrangeView::paint (juce::Graphics& g)
     }
     g.setColour (palette::outline);
     g.drawVerticalLine (headerWidth - 1, (float) toolbarHeight, (float) getHeight());
+}
+
+bool ArrangeView::selectedAudioSpan (double& start, double& end, juce::Array<juce::ValueTree>& tracks) const
+{
+    start = 1.0e12; end = 0.0;
+    for (auto& c : selection)
+    {
+        auto track = c.getParent();
+        if (! c.hasType (ids::CLIP) || ! track.isValid() || ! isAudioTrack (track)) continue;
+        start = juce::jmin (start, prop (c, ids::start));
+        end = juce::jmax (end, clipEnd (c));
+        tracks.addIfNotAlreadyThere (track);
+    }
+    return end > start;
+}
+
+juce::String ArrangeView::quantizeMenuText() const
+{
+    double a, b;
+    juce::Array<juce::ValueTree> t;
+    if (selectedAudioSpan (a, b, t)) return "Quantize the selected clips...";
+    return const_cast<ArrangeView*> (this)->hasLoopRange() ? "Quantize the selected tracks in the loop range..." : "Quantize the selected tracks...";
 }
 
 void ArrangeView::resized()

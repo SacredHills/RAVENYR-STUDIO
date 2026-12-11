@@ -41,6 +41,8 @@ QuantizeDialog::QuantizeDialog (ProjectDocument& d, McpServer& s, juce::Properti
     styleLabel (rangeLabel, 13.0f, palette::textDim);
     range.addItem ("The whole song", 1);
     range.addItem ("The loop range on the ruler", 2);
+    range.addItem ("Only the selected clips", 3);
+    range.setItemEnabled (3, false);
     range.setSelectedId (1, juce::dontSendNotification);
     range.onChange = [this] { applyButton.setEnabled (false); };
     addAndMakeVisible (rangeLabel);
@@ -113,9 +115,15 @@ void QuantizeDialog::readLoopRange()
     if (! has && range.getSelectedId() == 2) range.setSelectedId (1, juce::dontSendNotification);
 }
 
-void QuantizeDialog::setScope (bool inLoopRange, const juce::Array<juce::ValueTree>& movers)
+void QuantizeDialog::setScope (bool fromMenu, bool hasSelection, double s0, double s1, const juce::Array<juce::ValueTree>& movers)
 {
     refresh();
+    selStart = hasSelection ? s0 : 0.0;
+    selEnd = hasSelection ? s1 : 0.0;
+    range.changeItemText (3, hasSelection ? "Only the selected clips  (" + clock (selStart) + " to " + clock (selEnd) + ")" : juce::String ("Only the selected clips  (none selected)"));
+    range.setItemEnabled (3, hasSelection);
+    if (! hasSelection && range.getSelectedId() == 3) range.setSelectedId (1, juce::dontSendNotification);
+    if (! fromMenu) return;
     if (! movers.isEmpty())
         for (auto* r : rows)
         {
@@ -123,9 +131,10 @@ void QuantizeDialog::setScope (bool inLoopRange, const juce::Array<juce::ValueTr
             for (auto& m : movers) in = in || m[ids::id].toString() == r->id;
             r->move.setToggleState (in, juce::dontSendNotification);
         }
-    if (inLoopRange && rangeEnd > rangeStart + 0.01) range.setSelectedId (2, juce::dontSendNotification);
-    else if (inLoopRange) result.setText ("There is no loop range yet. Drag in the top strip of the ruler to mark the part you want to fix, then right-click again. "
-                                          "For now this is set to the whole song.", juce::dontSendNotification);
+    if (hasSelection) range.setSelectedId (3, juce::dontSendNotification);
+    else if (rangeEnd > rangeStart + 0.01) range.setSelectedId (2, juce::dontSendNotification);
+    else result.setText ("Nothing is selected and there is no loop range. Slice the part you want to fix, select its clips on every track, then right-click one. "
+                         "For now this is set to the whole song.", juce::dontSendNotification);
     saveChoices();
 }
 
@@ -198,6 +207,7 @@ juce::var QuantizeDialog::buildArgs (bool apply) const
     o->setProperty ("sensitivity", sensitivity.slider.getValue() / 100.0);
     o->setProperty ("crossfade_ms", fade.slider.getValue());
     if (range.getSelectedId() == 2) { o->setProperty ("start", rangeStart); o->setProperty ("end", rangeEnd); }
+    if (range.getSelectedId() == 3) { o->setProperty ("start", selStart); o->setProperty ("end", selEnd); }
     o->setProperty ("apply", apply);
     return juce::var (o);
 }
