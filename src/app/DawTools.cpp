@@ -562,8 +562,11 @@ void registerDawTools (McpServer& server, ProjectDocument& doc, SessionControlle
         "Lines recorded audio up to the tempo grid. Hits are found on `detect_from` (default: the same tracks), then every track in `tracks` is cut just before each hit that "
         "has to move and the pieces are slid onto the grid, so a whole multitrack kit stays in phase. `strength` 0..1 moves hits only part of the way (0.7 keeps some feel); "
         "hits already within `threshold_ms`, or further than `max_shift_ms` (probably deliberate), are left alone. With apply=false (the default) it only reports what it would do. "
-        "Applying is one undo step. Where a hit moves later, the audio before it keeps playing (the original, unstretched) as far as it can without reaching the hit; every cut is a crossfade. Check the result by listening, and undo if it sounds wrong.",
+        "Applying is one undo step. Where a hit moves later, the audio before it keeps playing (the original, unstretched) as far as it can without reaching the hit; every cut is a crossfade, "
+        "and never a hole. A cut is never made inside a hit on a `guard_from` track (list the kick, snare and toms there). Check the result by listening, and undo if it sounds wrong.",
         S::schema ({ "tracks" }, { { "tracks", tracksProp }, { "detect_from", S::arrayOf ("string", "Tracks used to find the hits (e.g. kick + snare). Default: `tracks`.") },
+                                   { "guard_from", S::arrayOf ("string", "Tracks whose hits must never be cut through (e.g. kick, snare and all toms). The cuts go in front of the earliest hit "
+                                                                         "of a flam or fill on any of them. Default: `detect_from`.") },
                                    { "grid", S::prop ("number", "Note value: 4, 8, 16 (default), 32.") }, { "triplet", S::prop ("boolean", "Triplet grid.") },
                                    { "strength", S::prop ("number", "0..1, default 1.") }, { "threshold_ms", S::prop ("number", "Default 2.") }, { "max_shift_ms", S::prop ("number", "Default 50.") },
                                    { "sensitivity", S::prop ("number", "Hit detection 0..1, default 0.5.") }, { "start", S::prop ("number", "Seconds.") }, { "end", S::prop ("number", "Seconds.") },
@@ -590,7 +593,16 @@ void registerDawTools (McpServer& server, ProjectDocument& doc, SessionControlle
             if (moved == 0) return result;
 
             const double xfade = juce::jlimit (0.001, 0.012, num (args, "crossfade_ms", 6.0) / 1000.0);
-            auto cuts = quantize::cuts (plan, 0.015, xfade);
+            // onsets on every track that must not be cut through (found track by track, so a quiet tom is not lost under the snare)
+            std::vector<double> guards;
+            for (auto* t : (args.hasProperty ("guard_from") ? resolveTracks (s, args["guard_from"], false) : source))
+            {
+                std::vector<double> found;
+                detect (s, { t }, args, r, found);
+                guards.insert (guards.end(), found.begin(), found.end());
+            }
+            std::sort (guards.begin(), guards.end());
+            auto cuts = quantize::cuts (plan, guards, 0.015, xfade);
             if (! cuts.empty() && std::abs (cuts.back().shift) > 1.0e-9) cuts.push_back ({ r.t1, 0.0 });   // what comes after the range stays where it is
             int clipsChanged = 0;
             S::onMessageThread ([&] {

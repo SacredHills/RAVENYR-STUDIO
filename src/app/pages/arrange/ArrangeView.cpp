@@ -1207,10 +1207,17 @@ void TimelineCanvas::drawClip (juce::Graphics& g, const juce::ValueTree& clip, j
     if (r.getWidth() < 2.0f) return;
     const bool muted = (bool) clip[ids::muted];
     const float alpha = muted ? 0.45f : 1.0f;
+    const bool narrow = r.getWidth() < 8.0f;   // rounded corners, a second outline and a name are invisible (and slow) on a sliver of a clip
     g.setColour (palette::bg.interpolatedWith (colour, selected ? 0.5f : 0.28f).withAlpha (alpha));
-    g.fillRoundedRectangle (r, 4.0f);
+    if (narrow) g.fillRect (r); else g.fillRoundedRectangle (r, 4.0f);
     // outline last: a dark edge between neighbouring clips (so slices show), white when selected
-    const auto outline = [&g, r, colour, selected] {
+    const auto outline = [&g, r, colour, selected, narrow] {
+        if (narrow)
+        {
+            g.setColour (selected ? palette::text : juce::Colours::black.withAlpha (0.8f));
+            g.drawVerticalLine ((int) r.getX(), r.getY(), r.getBottom());
+            return;
+        }
         g.setColour (juce::Colours::black.withAlpha (0.8f));
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
         if (selected)
@@ -1226,13 +1233,20 @@ void TimelineCanvas::drawClip (juce::Graphics& g, const juce::ValueTree& clip, j
     };
     auto header = r.withHeight (15.0f);
     g.setColour ((selected ? colour.brighter (0.35f) : colour).withAlpha (0.85f * alpha));
-    g.fillRoundedRectangle (header, 4.0f);
-    g.fillRect (header.withTrimmedTop (8.0f));
+    if (narrow) g.fillRect (header);
+    else
+    {
+        g.fillRoundedRectangle (header, 4.0f);
+        g.fillRect (header.withTrimmedTop (8.0f));
+    }
 
-    g.setColour (juce::Colours::black.withAlpha (0.85f));
-    g.setFont (uiFont (11.0f, true));
-    g.drawText ((muted ? "[muted] " : "") + clip[ids::name].toString(), header.reduced (5.0f, 0.0f).toNearestInt(),
-                juce::Justification::centredLeft, true);
+    if (header.getWidth() > 36.0f)   // laying out a name is the most expensive thing here; with no room for it, skip it
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.setFont (uiFont (11.0f, true));
+        g.drawText ((muted ? "[muted] " : "") + clip[ids::name].toString(), header.reduced (5.0f, 0.0f).toNearestInt(),
+                    juce::Justification::centredLeft, true);
+    }
 
     const auto& geo = owner.geo;
     const double start = prop (clip, ids::start), len = prop (clip, ids::length), offset = prop (clip, ids::offset);
@@ -1447,7 +1461,16 @@ void TimelineCanvas::paint (juce::Graphics& g)
             const float x0 = geo.xFor (prop (c, ids::start));
             const float x1 = geo.xFor (prop (c, ids::start) + prop (c, ids::length));
             if (x1 < 0.0f || x0 > (float) getWidth()) continue;
-            drawClip (g, c, { x0, (float) y + 3.0f, juce::jmax (2.0f, x1 - x0), (float) th - 7.0f }, colour, owner.selection.contains (c));
+            const bool isSelected = owner.selection.contains (c);
+            if (x1 - x0 < 2.5f && ! midiclip::isMidiClip (c))
+            {
+                // a slice a pixel or two wide has no name, edge or waveform anyone can read: just its colour, so that
+                // a recording cut into hundreds of pieces costs next to nothing to scroll and zoom
+                g.setColour (palette::bg.interpolatedWith (colour, isSelected ? 0.5f : 0.34f).withAlpha ((bool) c[ids::muted] ? 0.45f : 1.0f));
+                g.fillRect (x0, (float) y + 3.0f, juce::jmax (1.0f, x1 - x0), (float) th - 7.0f);
+                continue;
+            }
+            drawClip (g, c, { x0, (float) y + 3.0f, juce::jmax (2.0f, x1 - x0), (float) th - 7.0f }, colour, isSelected);
         }
     }
 

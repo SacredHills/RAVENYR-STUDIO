@@ -31,6 +31,10 @@ struct Cut { double time = 0, shift = 0, hit = -1.0; };
     further ahead (by the distance the hit moves later, plus `xfade`) so that the piece before it can keep playing the original audio
     across the gap that opens up; never more than half the gap to the previous hit. */
 std::vector<Cut> cuts (const std::vector<HitPlan>&, double preroll = 0.015, double xfade = 0.0);
+/** The same, but a cut never lands inside a drum hit of another track. `guards` are the onset times (sorted) found on every track
+    that moves with the kit: if a tom is struck just before the snare that has to move, the cut goes in front of the tom, not
+    between its attack and its decay. Onsets closer together than `cluster` count as one gesture. */
+std::vector<Cut> cuts (const std::vector<HitPlan>&, const std::vector<double>& guards, double preroll, double xfade, double cluster = 0.05);
 /** The shift that applies at `t` (0 before the first cut). */
 double shiftAt (const std::vector<Cut>&, double t);
 

@@ -120,15 +120,16 @@ public:
             expectEquals (quantize::shiftClip (clip, cs, 0.004, 0.012, nullptr), 3);
             expectEquals (track.getNumChildren(), 3);
             auto a = track.getChild (0), b = track.getChild (1), c = track.getChild (2);
-            // piece b holds the source from 2.0 + 0.985 and now starts 20 ms later
-            expectWithinAbsoluteError ((double) b[ids::offset], 2.0 + 0.985, 1.0e-9);
-            expectWithinAbsoluteError ((double) b[ids::start], 10.985 + 0.020, 1.0e-9);
+            // piece b holds the source from 2.0 + 0.985 and now starts 20 ms later; the piece before can cover only 12 ms of that gap,
+            // so b reaches back the other 8 ms (it starts 8 ms earlier in the source, and plays it at the same shift: no hole)
+            expectWithinAbsoluteError ((double) b[ids::offset], 2.0 + 0.985 - 0.008, 1.0e-9);
+            expectWithinAbsoluteError ((double) b[ids::start], 10.985 + 0.020 - 0.008, 1.0e-9);
             expectWithinAbsoluteError ((double) c[ids::offset], 2.0 + 1.985, 1.0e-9);
             expectWithinAbsoluteError ((double) c[ids::start], 11.985 - 0.010, 1.0e-9);
             // the piece before a later-moving cut grows to fill the gap (20 ms, but at most 12 ms); an earlier-moving one is shortened
             // ... and each runs on by the crossfade, under the fade-in of the next piece
             expectWithinAbsoluteError ((double) a[ids::length], 0.985 + 0.012 + 0.004, 1.0e-9);
-            expectWithinAbsoluteError ((double) b[ids::length], 1.0 - 0.030 + 0.004, 1.0e-9);
+            expectWithinAbsoluteError ((double) b[ids::length], 1.0 - 0.030 + 0.008 + 0.004, 1.0e-9);
             expectWithinAbsoluteError ((double) a[ids::fadeOut], 0.004, 1.0e-9);
             expect (c.getProperty (ids::id) != b.getProperty (ids::id), "new pieces get their own id");
             expectWithinAbsoluteError ((double) b[ids::fadeIn], 0.004, 1.0e-9);
@@ -156,6 +157,69 @@ public:
             // and it never plays on to the original hit (it stops before 2.0 s in the source)
             expect ((double) a[ids::offset] + (double) a[ids::length] < 2.0 - 0.002, "stops before the transient");
             expectWithinAbsoluteError ((double) b[ids::fadeIn], 0.006, 1.0e-9);
+        }
+
+        beginTest ("a cut goes in front of a tom that is struck just before the snare, not through it");
+        {
+            using namespace timeline;
+            std::vector<quantize::HitPlan> plan (2);
+            plan[0].time = 1.0; plan[0].shift = 0.0;
+            plan[1].time = 2.0; plan[1].shift = 0.020;   // the snare has to move 20 ms later
+            // the kick of the first hit, a tom 25 ms in front of the snare, and the snare (seen on its own track too, 1 ms apart)
+            const std::vector<double> guards { 1.0, 1.001, 1.975, 2.0, 2.001 };
+            const auto cs = quantize::cuts (plan, guards, 0.015, 0.006);
+            expectEquals ((int) cs.size(), 1);
+            expectWithinAbsoluteError (cs[0].hit, 1.975, 1.0e-12);   // the gesture starts with the tom
+            expectWithinAbsoluteError (cs[0].time, 1.975 - (0.015 + 0.020 + 0.006), 1.0e-9);
+            expect (cs[0].time < 1.975, "in front of the tom's attack");
+            // a run of hits that belong to the previous hit are not pulled into the gesture
+            const auto cs2 = quantize::cuts (plan, { 1.0, 1.003, 1.01, 2.0 }, 0.015, 0.006);
+            expect (cs2[0].hit > 1.5, "the previous hit's own flam is not part of this gesture");
+        }
+
+        beginTest ("no hole at a cut, however little room there is in front of the hit");
+        {
+            using namespace timeline;
+            auto track = createTrack ("Tom", 0);
+            auto clip = createClip ("a.wav", "a", 0.0, 4.0, 0.0);
+            track.appendChild (clip, nullptr);
+            // the hit is 10 ms behind the cut and has to move 30 ms later: the piece before can cover only a little of that
+            quantize::shiftClip (clip, { { 1.990, 0.030, 2.0 } }, 0.006, 0.08, nullptr);
+            auto a = track.getChild (0), b = track.getChild (1);
+            expect ((double) a[ids::start] + (double) a[ids::length] >= (double) b[ids::start] + 0.006 - 1.0e-9, "the pieces overlap by the crossfade");
+            // the hit itself still lands exactly 30 ms later
+            expectWithinAbsoluteError ((double) b[ids::start] + (2.0 - (double) b[ids::offset]), 2.030, 1.0e-9);
+            expect ((double) a[ids::offset] + (double) a[ids::length] < 2.0, "the piece before still stops before the transient");
+
+            // and with random hits and shifts, every join of the kit overlaps
+            juce::Random rnd (7);
+            std::vector<quantize::HitPlan> plan;
+            double t = 1.0, shiftNow = 0.0;
+            for (int i = 0; i < 200; ++i)
+            {
+                t += 0.02 + 0.2 * rnd.nextDouble();
+                quantize::HitPlan h; h.time = t;
+                if (rnd.nextFloat() < 0.5f) shiftNow = (rnd.nextDouble() - 0.5) * 0.12;
+                h.shift = shiftNow;
+                plan.push_back (h);
+            }
+            std::vector<double> guards;
+            for (auto& h : plan) { guards.push_back (h.time); if (rnd.nextFloat() < 0.3f) guards.push_back (h.time - 0.03 * rnd.nextDouble()); }
+            std::sort (guards.begin(), guards.end());
+            const auto cs = quantize::cuts (plan, guards, 0.015, 0.006);
+            auto track2 = createTrack ("Kit", 0);
+            auto clip2 = createClip ("a.wav", "a", 0.0, t + 5.0, 0.0);
+            track2.appendChild (clip2, nullptr);
+            quantize::shiftClip (clip2, cs, 0.006, 0.08, nullptr);
+            int holes = 0, outOfOrder = 0;
+            for (int i = 0; i + 1 < track2.getNumChildren(); ++i)
+            {
+                auto p = track2.getChild (i), q = track2.getChild (i + 1);
+                if ((double) p[ids::start] + (double) p[ids::length] < (double) q[ids::start] + 0.0005) ++holes;
+                if ((double) q[ids::start] < (double) p[ids::start]) ++outOfOrder;
+            }
+            expectEquals (holes, 0);
+            expectEquals (outOfOrder, 0);
         }
 
         beginTest ("a piece that slides before time zero is dropped, the rest starts at 0");

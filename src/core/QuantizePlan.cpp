@@ -1,5 +1,6 @@
 #include "QuantizePlan.h"
 #include "Timeline.h"
+#include <algorithm>
 #include <cmath>
 
 namespace ff::quantize
@@ -26,16 +27,36 @@ std::vector<HitPlan> plan (const std::vector<double>& hits, const TempoMap& map,
 
 std::vector<Cut> cuts (const std::vector<HitPlan>& hits, double preroll, double xfade)
 {
+    return cuts (hits, {}, preroll, xfade);
+}
+
+std::vector<Cut> cuts (const std::vector<HitPlan>& hits, const std::vector<double>& guards, double preroll, double xfade, double cluster)
+{
     std::vector<Cut> out;
     double current = 0.0, prevTime = -1.0e9;
+    // the latest guard onset strictly in front of t (more than half a millisecond: the same hit found on another track is not "in front")
+    const auto guardBefore = [&guards] (double t) {
+        auto it = std::lower_bound (guards.begin(), guards.end(), t - 0.0005);
+        return it == guards.begin() ? -1.0e9 : *(it - 1);
+    };
     for (auto& h : hits)
     {
         if (std::abs (h.shift - current) > 1.0e-5)
         {
-            const double room = h.time - prevTime;
+            // the transient the cut has to stay in front of: the first of a run of onsets (on any track) that lead into this hit,
+            // but never one that belongs to the previous hit
+            double front = h.time;
+            for (;;)
+            {
+                const double g = guardBefore (front);
+                if (g <= prevTime + 0.004 || front - g > cluster) break;
+                front = g;
+            }
+            const double before = juce::jmax (prevTime, guardBefore (front));
+            const double room = front - before;
             const double later = juce::jmax (0.0, h.shift - current);   // the gap this cut opens up in front of the hit
             const double lead = juce::jmin (preroll + later + xfade, 0.5 * room);
-            out.push_back ({ juce::jmax (0.0, h.time - lead), h.shift, h.time });
+            out.push_back ({ juce::jmax (0.0, front - lead), h.shift, front });
             current = h.shift;
         }
         prevTime = h.time;
@@ -74,6 +95,7 @@ int shiftClip (juce::ValueTree clip, const std::vector<Cut>& cs, double xfade, d
         if (at_[k] != nullptr && at_[k]->hit >= 0.0)
             xf[k] = juce::jlimit (0.0005, xfade, at_[k]->hit - at_[k]->time - guard);
 
+    std::vector<double> rest ((size_t) n + 1, 0.0);   // the part of a gap in front of piece i that the piece before could not cover
     std::vector<juce::ValueTree> pieces;
     for (int i = 0; i < n; ++i)
     {
@@ -96,9 +118,15 @@ int shiftClip (juce::ValueTree clip, const std::vector<Cut>& cs, double xfade, d
             fill = juce::jmin (g, fillMax);
             if (auto* nx = at_[(size_t) i + 1]; nx != nullptr && nx->hit >= 0.0)
                 fill = juce::jmin (fill, juce::jmax (0.0, nx->hit - nx->time - guard - xf[(size_t) i + 1]));
+            rest[(size_t) i + 1] = juce::jmax (0.0, g - fill);   // never a hole: the next piece reaches back for it (below)
         }
         double newLen = (e - s) + (g < 0 ? g : fill);
         double newStart = s + d, srcOff = off + (s - start);
+        if (rest[(size_t) i] > 0.0)   // start this piece a little earlier in the source, so it begins where the piece before runs out
+        {
+            newStart -= rest[(size_t) i]; srcOff -= rest[(size_t) i]; newLen += rest[(size_t) i];
+            if (srcOff < 0.0) { newStart -= srcOff; newLen += srcOff; srcOff = 0.0; }
+        }
         if (newStart < 0.0) { srcOff -= newStart; newLen += newStart; newStart = 0.0; }
         if (newLen < 0.001 && n > 1)   // slid entirely before time zero: nothing left of it
         {
