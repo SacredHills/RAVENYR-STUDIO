@@ -103,7 +103,7 @@ public:
             plan[2].time = 2.0; plan[2].shift = -0.02;
             const auto cs = quantize::cuts (plan, 0.015);
             expectEquals ((int) cs.size(), 2);
-            expectWithinAbsoluteError (cs[0].time, 1.0 - 0.015, 1.0e-9);
+            expectWithinAbsoluteError (cs[0].time, 1.0 - 0.015 - 0.010, 1.0e-9);   // the preroll plus the 10 ms gap the cut opens up
             expectWithinAbsoluteError (quantize::shiftAt (cs, 0.5), 0.0, 1.0e-12);
             expectWithinAbsoluteError (quantize::shiftAt (cs, 1.7), 0.01, 1.0e-12);
             expectWithinAbsoluteError (quantize::shiftAt (cs, 5.0), -0.02, 1.0e-12);
@@ -126,10 +126,36 @@ public:
             expectWithinAbsoluteError ((double) c[ids::offset], 2.0 + 1.985, 1.0e-9);
             expectWithinAbsoluteError ((double) c[ids::start], 11.985 - 0.010, 1.0e-9);
             // the piece before a later-moving cut grows to fill the gap (20 ms, but at most 12 ms); an earlier-moving one is shortened
-            expectWithinAbsoluteError ((double) a[ids::length], 0.985 + 0.012, 1.0e-9);
-            expectWithinAbsoluteError ((double) b[ids::length], 1.0 - 0.030, 1.0e-9);
+            // ... and each runs on by the crossfade, under the fade-in of the next piece
+            expectWithinAbsoluteError ((double) a[ids::length], 0.985 + 0.012 + 0.004, 1.0e-9);
+            expectWithinAbsoluteError ((double) b[ids::length], 1.0 - 0.030 + 0.004, 1.0e-9);
+            expectWithinAbsoluteError ((double) a[ids::fadeOut], 0.004, 1.0e-9);
             expect (c.getProperty (ids::id) != b.getProperty (ids::id), "new pieces get their own id");
             expectWithinAbsoluteError ((double) b[ids::fadeIn], 0.004, 1.0e-9);
+        }
+
+        beginTest ("a gap that opens up is filled with the original audio, up to the transient");
+        {
+            using namespace timeline;
+            // two hits at 1.0 s and 2.0 s: the first stays, the second has to move 40 ms later
+            std::vector<quantize::HitPlan> plan (2);
+            plan[0].time = 1.0; plan[0].shift = 0.0;
+            plan[1].time = 2.0; plan[1].shift = 0.040;
+            const auto cs = quantize::cuts (plan, 0.015, 0.006);
+            expectEquals ((int) cs.size(), 1);
+            // 15 ms lead + the 40 ms gap + the crossfade in front of the hit
+            expectWithinAbsoluteError (cs[0].time, 2.0 - 0.061, 1.0e-9);
+            expectWithinAbsoluteError (cs[0].hit, 2.0, 1.0e-12);
+            auto track = createTrack ("Hat", 0);
+            auto clip = createClip ("a.wav", "a", 0.0, 4.0, 0.0);
+            track.appendChild (clip, nullptr);
+            quantize::shiftClip (clip, cs, 0.006, 0.08, nullptr);
+            auto a = track.getChild (0), b = track.getChild (1);
+            // the first piece reaches the start of the second plus the crossfade: no hole
+            expectWithinAbsoluteError ((double) a[ids::start] + (double) a[ids::length], (double) b[ids::start] + 0.006, 1.0e-9);
+            // and it never plays on to the original hit (it stops before 2.0 s in the source)
+            expect ((double) a[ids::offset] + (double) a[ids::length] < 2.0 - 0.002, "stops before the transient");
+            expectWithinAbsoluteError ((double) b[ids::fadeIn], 0.006, 1.0e-9);
         }
 
         beginTest ("a piece that slides before time zero is dropped, the rest starts at 0");

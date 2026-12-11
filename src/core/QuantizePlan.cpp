@@ -24,7 +24,7 @@ std::vector<HitPlan> plan (const std::vector<double>& hits, const TempoMap& map,
     return out;
 }
 
-std::vector<Cut> cuts (const std::vector<HitPlan>& hits, double preroll)
+std::vector<Cut> cuts (const std::vector<HitPlan>& hits, double preroll, double xfade)
 {
     std::vector<Cut> out;
     double current = 0.0, prevTime = -1.0e9;
@@ -33,8 +33,9 @@ std::vector<Cut> cuts (const std::vector<HitPlan>& hits, double preroll)
         if (std::abs (h.shift - current) > 1.0e-5)
         {
             const double room = h.time - prevTime;
-            const double lead = juce::jmin (preroll, 0.4 * room);
-            out.push_back ({ juce::jmax (0.0, h.time - lead), h.shift });
+            const double later = juce::jmax (0.0, h.shift - current);   // the gap this cut opens up in front of the hit
+            const double lead = juce::jmin (preroll + later + xfade, 0.5 * room);
+            out.push_back ({ juce::jmax (0.0, h.time - lead), h.shift, h.time });
             current = h.shift;
         }
         prevTime = h.time;
@@ -52,17 +53,26 @@ double shiftAt (const std::vector<Cut>& cs, double t)
 int shiftClip (juce::ValueTree clip, const std::vector<Cut>& cs, double xfade, double fillMax, juce::UndoManager* um)
 {
     using namespace timeline;
+    constexpr double guard = 0.002;   // stay this far in front of a transient
     const double start = (double) clip[ids::start], len = (double) clip[ids::length], off = (double) clip[ids::offset];
     const double end = start + len;
     std::vector<double> bounds { start };
+    std::vector<const Cut*> at_ { nullptr };
     for (auto& c : cs)
-        if (c.time > start + 0.002 && c.time < end - 0.002) bounds.push_back (c.time);
+        if (c.time > start + 0.002 && c.time < end - 0.002) { bounds.push_back (c.time); at_.push_back (&c); }
     bounds.push_back (end);
+    at_.push_back (nullptr);
     const int n = (int) bounds.size() - 1;
     auto parent = clip.getParent();
     const int at = parent.indexOf (clip);
     int insertAt = at + 1;
     const double fadeIn0 = (double) clip[ids::fadeIn], fadeOut0 = (double) clip[ids::fadeOut];
+
+    // crossfade at each cut: as long as asked, but it must be over before the transient behind the cut
+    std::vector<double> xf (bounds.size(), xfade);
+    for (size_t k = 0; k < at_.size(); ++k)
+        if (at_[k] != nullptr && at_[k]->hit >= 0.0)
+            xf[k] = juce::jlimit (0.0005, xfade, at_[k]->hit - at_[k]->time - guard);
 
     std::vector<juce::ValueTree> pieces;
     for (int i = 0; i < n; ++i)
@@ -80,7 +90,14 @@ int shiftClip (juce::ValueTree clip, const std::vector<Cut>& cs, double xfade, d
         const double s = bounds[(size_t) i], e = bounds[(size_t) i + 1];
         const double d = shiftAt (cs, s), dNext = i + 1 < n ? shiftAt (cs, bounds[(size_t) i + 1]) : d;
         const double g = dNext - d;
-        double newLen = (e - s) + (g < 0 ? g : juce::jmin (g, fillMax));
+        double fill = 0.0;
+        if (g > 0.0 && i + 1 < n)   // the next piece starts later: keep playing the original audio, but stop before its transient
+        {
+            fill = juce::jmin (g, fillMax);
+            if (auto* nx = at_[(size_t) i + 1]; nx != nullptr && nx->hit >= 0.0)
+                fill = juce::jmin (fill, juce::jmax (0.0, nx->hit - nx->time - guard - xf[(size_t) i + 1]));
+        }
+        double newLen = (e - s) + (g < 0 ? g : fill);
         double newStart = s + d, srcOff = off + (s - start);
         if (newStart < 0.0) { srcOff -= newStart; newLen += newStart; newStart = 0.0; }
         if (newLen < 0.001 && n > 1)   // slid entirely before time zero: nothing left of it
@@ -88,14 +105,15 @@ int shiftClip (juce::ValueTree clip, const std::vector<Cut>& cs, double xfade, d
             if (i == 0) { parent.removeChild (clip, um); insertAt = at; }
             continue;
         }
+        if (i + 1 < n) newLen += xf[(size_t) i + 1];   // run on under the next piece's fade-in: a crossfade, not a dip
         newLen = juce::jmax (0.001, newLen);
         auto p = pieces[(size_t) i];
         auto set = [&] (const juce::Identifier& id, double v) { p.setProperty (id, v, i == 0 ? um : nullptr); };   // new pieces are not in the tree yet; adding them is the undoable step
         set (ids::start, newStart);
         set (ids::length, newLen);
         set (ids::offset, srcOff);
-        set (ids::fadeIn, juce::jmin (i == 0 ? fadeIn0 : xfade, newLen * 0.5));
-        set (ids::fadeOut, juce::jmin (i == n - 1 ? fadeOut0 : xfade, newLen * 0.5));
+        set (ids::fadeIn, juce::jmin (i == 0 ? fadeIn0 : xf[(size_t) i], newLen * 0.5));
+        set (ids::fadeOut, juce::jmin (i == n - 1 ? fadeOut0 : xf[(size_t) i + 1], newLen * 0.5));
         if (i > 0) parent.addChild (p, insertAt++, um);
     }
     return n;

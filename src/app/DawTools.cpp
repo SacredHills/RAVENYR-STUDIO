@@ -562,12 +562,12 @@ void registerDawTools (McpServer& server, ProjectDocument& doc, SessionControlle
         "Lines recorded audio up to the tempo grid. Hits are found on `detect_from` (default: the same tracks), then every track in `tracks` is cut just before each hit that "
         "has to move and the pieces are slid onto the grid, so a whole multitrack kit stays in phase. `strength` 0..1 moves hits only part of the way (0.7 keeps some feel); "
         "hits already within `threshold_ms`, or further than `max_shift_ms` (probably deliberate), are left alone. With apply=false (the default) it only reports what it would do. "
-        "Applying is one undo step. Limits: cymbal tails / room sound that continue across a cut are short-gap-filled, not stretched; check the result by listening, and undo if it sounds wrong.",
+        "Applying is one undo step. Where a hit moves later, the audio before it keeps playing (the original, unstretched) as far as it can without reaching the hit; every cut is a crossfade. Check the result by listening, and undo if it sounds wrong.",
         S::schema ({ "tracks" }, { { "tracks", tracksProp }, { "detect_from", S::arrayOf ("string", "Tracks used to find the hits (e.g. kick + snare). Default: `tracks`.") },
                                    { "grid", S::prop ("number", "Note value: 4, 8, 16 (default), 32.") }, { "triplet", S::prop ("boolean", "Triplet grid.") },
                                    { "strength", S::prop ("number", "0..1, default 1.") }, { "threshold_ms", S::prop ("number", "Default 2.") }, { "max_shift_ms", S::prop ("number", "Default 50.") },
                                    { "sensitivity", S::prop ("number", "Hit detection 0..1, default 0.5.") }, { "start", S::prop ("number", "Seconds.") }, { "end", S::prop ("number", "Seconds.") },
-                                   { "crossfade_ms", S::prop ("number", "Fade at every cut, default 4.") }, { "apply", S::prop ("boolean", "false = preview only (default).") } }),
+                                   { "crossfade_ms", S::prop ("number", "Crossfade at every cut, 1..12, default 6.") }, { "apply", S::prop ("boolean", "false = preview only (default).") } }),
         [&doc, &session, detect, settingsFrom, summary] (const juce::var& args) {
             auto s = takeSnapshot (doc, session);
             const auto moving = resolveTracks (s, args["tracks"], false);
@@ -589,9 +589,9 @@ void registerDawTools (McpServer& server, ProjectDocument& doc, SessionControlle
             if (! flag (args, "apply", false)) return result;
             if (moved == 0) return result;
 
-            auto cuts = quantize::cuts (plan);
+            const double xfade = juce::jlimit (0.001, 0.012, num (args, "crossfade_ms", 6.0) / 1000.0);
+            auto cuts = quantize::cuts (plan, 0.015, xfade);
             if (! cuts.empty() && std::abs (cuts.back().shift) > 1.0e-9) cuts.push_back ({ r.t1, 0.0 });   // what comes after the range stays where it is
-            const double xfade = num (args, "crossfade_ms", 4.0) / 1000.0;
             int clipsChanged = 0;
             S::onMessageThread ([&] {
                 doc.undo().beginNewTransaction ("AI quantize");
@@ -604,7 +604,7 @@ void registerDawTools (McpServer& server, ProjectDocument& doc, SessionControlle
                     {
                         const double a = (double) c[ids::start], b = clipEnd (c);
                         if (b < r.t0 || a > r.t1) continue;
-                        if (quantize::shiftClip (c, cuts, xfade, 0.012, &doc.undo()) > 1 || std::abs (quantize::shiftAt (cuts, a)) > 1.0e-9) ++clipsChanged;
+                        if (quantize::shiftClip (c, cuts, xfade, 0.08, &doc.undo()) > 1 || std::abs (quantize::shiftAt (cuts, a)) > 1.0e-9) ++clipsChanged;
                     }
                 }
             });
