@@ -831,13 +831,21 @@ void registerDawTools (McpServer& server, ProjectDocument& doc, SessionControlle
                 {
                     std::map<juce::String, float> values;
                     auto probe = fx::builtin::create (pick.builtinId);
+                    const auto setOne = [&] (const juce::String& name, const juce::var& value) {
+                        auto* prm = findParam (*probe, name);
+                        auto* w = dynamic_cast<juce::AudioProcessorParameterWithID*> (prm);
+                        if (w == nullptr) fail ("Cannot set \"" + name + "\".");
+                        setParam (*prm, value);   // validates the value too
+                        values[w->paramID] = dynamic_cast<juce::RangedAudioParameter*> (prm) != nullptr ? dynamic_cast<juce::RangedAudioParameter*> (prm)->convertFrom0to1 (prm->getValue()) : prm->getValue();
+                    };
                     for (auto& kv : ps->getProperties())
                     {
-                        auto* prm = findParam (*probe, kv.name.toString());
-                        auto* w = dynamic_cast<juce::AudioProcessorParameterWithID*> (prm);
-                        if (w == nullptr) fail ("Cannot set \"" + kv.name.toString() + "\".");
-                        setParam (*prm, kv.value);   // validates the value too
-                        values[w->paramID] = dynamic_cast<juce::RangedAudioParameter*> (prm) != nullptr ? dynamic_cast<juce::RangedAudioParameter*> (prm)->convertFrom0to1 (prm->getValue()) : prm->getValue();
+                        const auto key = kv.name.toString();
+                        setOne (key, kv.value);
+                        // the EQ shows a band only when "in use" is on as well as "on" (a preset sets both)
+                        if (key.startsWith ("b") && key.endsWith ("on") && key.length() <= 5 && ! ps->hasProperty (key.dropLastCharacters (2) + "use")
+                            && findParam (*probe, key.dropLastCharacters (2) + "use") != nullptr)
+                            setOne (key.dropLastCharacters (2) + "use", kv.value);
                     }
                     state = fx::builtin::stateWith (pick.builtinId, values);
                 }
@@ -867,7 +875,14 @@ void registerDawTools (McpServer& server, ProjectDocument& doc, SessionControlle
                 if (ps != nullptr && ps->getProperties().size() > 0 && plugin == nullptr) fail ("That plugin has not finished loading yet; try again in a moment.");
                 std::vector<std::pair<juce::AudioProcessorParameter*, juce::var>> plan;
                 if (ps != nullptr)
-                    for (auto& kv : ps->getProperties()) plan.push_back ({ findParam (*plugin, kv.name.toString()), kv.value });
+                    for (auto& kv : ps->getProperties())
+                    {
+                        plan.push_back ({ findParam (*plugin, kv.name.toString()), kv.value });
+                        // the EQ shows a band only when "in use" is on as well as "on" (a preset sets both): setting a band on turns it in use too
+                        const auto key = kv.name.toString();
+                        if (key.startsWith ("b") && key.endsWith ("on") && key.length() <= 5 && ! ps->hasProperty (key.dropLastCharacters (2) + "use"))
+                            if (auto* use = findParam (*plugin, key.dropLastCharacters (2) + "use")) plan.push_back ({ use, kv.value });
+                    }
                 doc.undo().beginNewTransaction ("AI plugin settings");
                 if (! plan.empty())
                 {
