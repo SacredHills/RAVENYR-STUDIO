@@ -18,6 +18,7 @@ Connect Claude Code: `claude mcp add --transport http ravenyr http://127.0.0.1:7
 | `set_send` | Send level to an FX / bus track |
 | `analyze_tracks` | Peak, RMS, LUFS, crest, stereo correlation, six-band tonal balance per track and for the sum |
 | `timing_report` | Finds drum hits, reports how far each is from the grid (ms) |
+| `set_output` | Where tracks play to: a bus or FX track, or `master` (e.g. route all the drums into a drum bus). |
 | `quantize_audio` | Lines a multitrack kit up to the grid (preview by default, `apply: true` to do it). `detect_from` picks which tracks decide the moves; `guard_from` (default: the same) names tracks whose hits a cut must never land inside, so a tom struck just before the snare is not split. Joins never leave a hole. |
 | `move_clip`, `split_clip`, `trim_clip`, `delete_clip`, `set_clip` | Edit audio clips: move (in time or onto another track), cut, change the edges, remove, clip gain / fades / mute |
 | `list_plugins`, `list_inserts` | What can be added, and what is on a track (with every parameter's value and range) |

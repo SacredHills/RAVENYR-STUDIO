@@ -461,6 +461,35 @@ void registerDawTools (McpServer& server, ProjectDocument& doc, SessionControlle
             return result;
         } });
 
+    server.addTool ({ "set_output", "Sets where tracks play to: a bus (or FX) track, or \"master\". With a drum bus this is how the drums are routed into it. One undo step for all the tracks.",
+        S::schema ({ "tracks", "target" }, { { "tracks", S::arrayOf ("string", "Track ids or names.") }, { "target", S::prop ("string", "Bus / FX track id or name, or \"master\".") } }),
+        [&doc, &session] (const juce::var& args) {
+            juce::var result;
+            S::onMessageThread ([&] {
+                const auto targetName = args["target"].toString();
+                juce::ValueTree dst;
+                if (targetName.compareIgnoreCase ("master") != 0)
+                {
+                    dst = findNode (doc, targetName);
+                    if (! dst.hasType (ids::TRACK)) fail ("The target has to be a bus or FX track, or \"master\".");
+                }
+                juce::Array<juce::ValueTree> srcs;
+                if (auto* a = args["tracks"].getArray())
+                    for (auto& v : *a)
+                    {
+                        auto t = findNode (doc, v.toString());
+                        if (! t.hasType (ids::TRACK)) fail ("\"" + v.toString() + "\" is not a track.");
+                        if (dst.isValid() && ! canRouteTo (doc.tracks(), t, dst)) fail ("\"" + t[ids::name].toString() + "\" cannot play into \"" + dst[ids::name].toString() + "\": that would feed back into itself, or the target cannot take input.");
+                        srcs.add (t);
+                    }
+                if (srcs.isEmpty()) fail ("No tracks given.");
+                doc.undo().beginNewTransaction ("AI output routing");
+                for (auto& t : srcs) t.setProperty (ids::output, dst.isValid() ? dst[ids::id].toString() : juce::String(), &doc.undo());
+                result = obj ({ { "routed", srcs.size() }, { "to", dst.isValid() ? dst[ids::name].toString() : juce::String ("Master") } });
+            });
+            return result;
+        } });
+
     server.addTool ({ "undo", "Takes back the last change (the same as Edit > Undo). Call again to go further back.",
         S::schema ({}, {}), [&doc] (const juce::var&) {
             juce::String what;
