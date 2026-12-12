@@ -1215,7 +1215,7 @@ void TimelineCanvas::drawClip (juce::Graphics& g, const juce::ValueTree& clip, j
     if (r.getWidth() < 2.0f) return;
     const bool muted = (bool) clip[ids::muted];
     const float alpha = muted ? 0.45f : 1.0f;
-    const bool narrow = r.getWidth() < 8.0f;   // rounded corners, a second outline and a name are invisible (and slow) on a sliver of a clip
+    const bool narrow = r.getWidth() < 24.0f;   // rounded corners, a second outline and a name are invisible (and slow) on a sliver of a clip
     g.setColour (palette::bg.interpolatedWith (colour, selected ? 0.5f : 0.28f).withAlpha (alpha));
     if (narrow) g.fillRect (r); else g.fillRoundedRectangle (r, 4.0f);
     // outline last: a dark edge between neighbouring clips (so slices show), white when selected
@@ -1288,7 +1288,11 @@ void TimelineCanvas::drawClip (juce::Graphics& g, const juce::ValueTree& clip, j
         outline();
         return;
     }
-    auto audio = owner.session.audioFor (clip);
+    // many clips share one file: look it up (a path join, a disk check, a map search) once per repaint, not once per clip
+    const auto fileKey = clip[ids::file].toString();
+    auto cached = paintAudio.find (fileKey);
+    if (cached == paintAudio.end()) cached = paintAudio.emplace (fileKey, owner.session.audioFor (clip)).first;
+    auto audio = cached->second;
     if (audio == nullptr)
     {
         g.setColour (palette::textDim);
@@ -1396,6 +1400,7 @@ void TimelineCanvas::drawClip (juce::Graphics& g, const juce::ValueTree& clip, j
 
 void TimelineCanvas::paint (juce::Graphics& g)
 {
+    paintAudio.clear();
     const auto& geo = owner.geo;
     g.fillAll (palette::bg);
     const int n = owner.numTracks();

@@ -176,6 +176,7 @@ private:
     const std::vector<midiclip::Note>& cachedNotes (const juce::ValueTree& clip);
     std::map<juce::String, std::pair<juce::String, std::vector<midiclip::Note>>> noteCache;
     void drawClip (juce::Graphics&, const juce::ValueTree& clip, juce::Rectangle<float> r, juce::Colour colour, bool selected);
+    std::map<juce::String, std::shared_ptr<const CachedAudio>> paintAudio;   // the audio of each file, looked up once per repaint
     void showClipMenu (juce::ValueTree clip);
     void showLaneMenu (int trackIndex, double time);
 
