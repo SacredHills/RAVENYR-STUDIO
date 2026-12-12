@@ -399,6 +399,13 @@ struct AudioEngine::Segment final : GraphMixer::Source
     bool fill (int, PlayTrack& t, float* sL, float* sR, int len) noexcept override
     {
         auto& meter = e.trackMeters[(size_t) juce::jlimit (0, timeline::maxTracks - 1, t.meterSlot)];
+        if (t.lanes.empty())   // the fader / pan being dragged (no rebuild); automated tracks take the rebuild path
+        {
+            const auto k = (size_t) juce::jlimit (0, timeline::maxTracks - 1, t.meterSlot);
+            const float g = e.gainLive[k].load (std::memory_order_relaxed), p = e.panLive[k].load (std::memory_order_relaxed);
+            if (g > 0.0f || p > 0.0f)
+                panGains (p > 0.0f ? p - 2.0f : t.basePan, juce::Decibels::decibelsToGain (g > 0.0f ? g - 100.0f : t.baseGainDb, -60.0f), t.gainL, t.gainR);
+        }
         if (! t.lanes.empty() || t.instrument != nullptr)   // automation, and the MIDI of instrument tracks
         {
             BlockTiming bt;
@@ -574,6 +581,8 @@ void AudioEngine::process (const float* const* inputs, int numInputs, float* con
     if (auto* g = pendingGraph.exchange (nullptr))
     {
         for (auto& d : driveLive) d.store (0.0f, std::memory_order_relaxed);
+        for (auto& d : gainLive) d.store (0.0f, std::memory_order_relaxed);
+        for (auto& d : panLive) d.store (0.0f, std::memory_order_relaxed);
         // a rebuilt snapshot (e.g. while a fader moves) continues seamlessly: no re-triggered notes, no gain jumps
         if (graph != nullptr)
             for (auto& nt : g->tracks)

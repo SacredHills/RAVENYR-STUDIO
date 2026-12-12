@@ -26,13 +26,15 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     : doc (d), host (h), session (sc), track (t), slot (s)
 {
     setupFader (fader);
-    fader.onDragStart = [this] { doc.undo().beginNewTransaction ("Track volume"); faderPrev = fader.getValue(); };
+    fader.onDragStart = [this] { doc.undo().beginNewTransaction ("Track volume"); faderPrev = fader.getValue(); session.setMixDragging (true); };
     fader.onValueChange = [this] {
         if (updating) return;
         const double now = fader.getValue(), delta = now - faderPrev;
         faderPrev = now;
         session.moveTrackVolume (track, now, delta);   // grouped / multi-selection; shifts volume automation
+        for (auto other : session.linkedTracks (track)) session.pushLiveMix (other);
     };
+    fader.onDragEnd = [this] { session.setMixDragging (false); };
     fader.setTooltip ("Volume. With volume automation the fader follows it, and moving the fader raises or lowers the whole automation.");
     addAndMakeVisible (fader);
 
@@ -43,7 +45,7 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     pan.textFromValueFunction = [] (double v) { return std::abs (v) < 0.005 ? juce::String ("C") : juce::String (juce::roundToInt (std::abs (v) * 100)) + (v < 0 ? " L" : " R"); };
     pan.setDoubleClickReturnValue (true, 0.0);
     pan.setPopupDisplayEnabled (true, true, nullptr);
-    pan.onDragStart = [this] { doc.undo().beginNewTransaction ("Track pan"); };
+    pan.onDragStart = [this] { doc.undo().beginNewTransaction ("Track pan"); session.setMixDragging (true); };
     pan.onValueChange = [this] {
         if (updating) return;
         const double delta = pan.getValue() - (double) track[ids::pan];
@@ -51,7 +53,9 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
         for (auto other : session.linkedTracks (track))
             if (other != track)
                 doc.set (other, ids::pan, juce::jlimit (-1.0, 1.0, (double) other[ids::pan] + delta));
+        for (auto other : session.linkedTracks (track)) session.pushLiveMix (other);
     };
+    pan.onDragEnd = [this] { session.setMixDragging (false); };
     addAndMakeVisible (pan);
 
     drive.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);

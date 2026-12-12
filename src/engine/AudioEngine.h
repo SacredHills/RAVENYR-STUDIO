@@ -91,6 +91,8 @@ public:
     /** The Drive knob while it is dragged: the audio thread uses this instead of the snapshot's value, so turning it needs no graph rebuild.
         Holds the amount + 1 (0 = not set); cleared whenever a new snapshot arrives. */
     std::array<std::atomic<float>, timeline::maxTracks> driveLive {};
+    /** The same for the fader (dB + 100) and pan (pan + 2) of tracks without automation; 0 = not set. */
+    std::array<std::atomic<float>, timeline::maxTracks> gainLive {}, panLive {};
     std::array<std::atomic<float>, timeline::maxTracks> driveDb {};   // per strip: how much its Drive knob changed the level this block (dB, <= 0)
     std::atomic<int> activeInputs { 0 }, activeOutputs { 0 };
 

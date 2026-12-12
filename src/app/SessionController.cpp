@@ -271,9 +271,27 @@ void SessionController::setOnTracks (const juce::ValueTree& clicked, const juce:
     }
 }
 
+bool SessionController::pushLiveMix (const juce::ValueTree& t)
+{
+    if (! automation::activeLanes (t).isEmpty()) return false;
+    int slot = 0;
+    for (auto x : doc.tracks())
+    {
+        if (! x.hasType (ids::TRACK)) continue;
+        if (x == t) break;
+        ++slot;
+    }
+    if (slot >= maxTracks) return false;
+    const double db = t[ids::gainDb];
+    host.engine.gainLive[(size_t) slot].store ((float) juce::jlimit (-96.0, 6.0, db) + 100.0f, std::memory_order_relaxed);
+    host.engine.panLive[(size_t) slot].store ((float) (double) t[ids::pan] + 2.0f, std::memory_order_relaxed);
+    return true;
+}
+
 void SessionController::valueTreePropertyChanged (juce::ValueTree& node, const juce::Identifier& prop)
 {
     if (prop.toString() == "laneHeight" || prop == automation::showLane) return;   // view only
+    if (mixDragging && (prop == ids::gainDb || prop == ids::pan) && node.hasType (ids::TRACK) && automation::activeLanes (node).isEmpty()) return;
     if (driveDragging && prop == ids::drive && node.hasType (ids::TRACK)) return;   // the engine already has it (driveLive)
     if (node.hasType (ids::TRACK) || node.hasType (ids::CLIP) || node.hasType (ids::SEND) || node.hasType (rig::ids::RIG)
         || node.hasType (automation::LANE) || node.hasType (midiclip::MIDI)
