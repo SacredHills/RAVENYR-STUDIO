@@ -246,6 +246,11 @@ void GraphMixer::mix (PlaybackGraph& g, Source& source, float* outL, float* outR
                 juce::FloatVectorOperations::add (bufL[(size_t) ax.target].data(), al, n);
                 juce::FloatVectorOperations::add (bufR[(size_t) ax.target].data(), ar, n);
             }
+            if (t.invert)   // the strip's phase button: flip the polarity of what the strip produces
+            {
+                juce::FloatVectorOperations::negate (L, L, n);
+                juce::FloatVectorOperations::negate (R, R, n);
+            }
             // the strip's Drive knob: saturation after the plugins, before the sends and the fader
             if (! preDrive (t))
                 source.driveActivity (t.meterSlot, t.saturator.process (L, R, n, source.driveAmount (t), t.driveOs, sr));

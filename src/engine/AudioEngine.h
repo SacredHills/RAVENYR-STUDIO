@@ -87,7 +87,8 @@ public:
     std::atomic<float> masterGain { 1.0f };          // linear, 0..2
     std::atomic<int> analysisInputChannel { 0 };     // input feeding tuner & input meter
     LevelMeter inputMeter, outputMeterL, outputMeterR;
-    std::array<LevelMeter, timeline::maxTracks> trackMeters;
+    std::array<LevelMeter, timeline::maxTracks> trackMeters;   // both channels together
+    std::array<LevelMeter, timeline::maxTracks> trackMetersL, trackMetersR;   // each channel on its own (stereo strips show two bars)
     /** The Drive knob while it is dragged: the audio thread uses this instead of the snapshot's value, so turning it needs no graph rebuild.
         Holds the amount + 1 (0 = not set); cleared whenever a new snapshot arrives. */
     std::array<std::atomic<float>, timeline::maxTracks> driveLive {};

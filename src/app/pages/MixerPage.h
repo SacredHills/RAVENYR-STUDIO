@@ -170,6 +170,19 @@ private:
         SessionController& session;
         juce::ValueTree track;
     } selectOnTouch { session, track };
+    /** Over the whole strip, but it only takes clicks while Shift / Ctrl / Cmd is held: those select the track (extend or toggle the
+        selection) wherever on the strip you click, instead of reaching the fader, pan, buttons and lists underneath. */
+    struct ModifierSelect : juce::Component
+    {
+        explicit ModifierSelect (ChannelStrip& o) : owner (o) { setInterceptsMouseClicks (true, false); }
+        bool hitTest (int, int) override
+        {
+            const auto m = juce::ModifierKeys::getCurrentModifiersRealtime();
+            return m.isShiftDown() || m.isCtrlDown() || m.isCommandDown();
+        }
+        void mouseDown (const juce::MouseEvent& e) override { owner.mouseDown (e.getEventRelativeTo (&owner)); }
+        ChannelStrip& owner;
+    } modifierSelect { *this };
     ScrollSafeSlider fader, pan, drive;
     float driveLevel = 0.0f;   // how much the Drive changes the level (dB, 0 or negative), smoothed for the meter
     juce::Rectangle<int> driveMeterArea() const { return { 14, 44 + 2, getWidth() - 28, 44 }; }
@@ -178,6 +191,7 @@ private:
     float vuTrackLevel = -60.0f;
     void showDriveMenu();
     juce::TextButton mute { "M" }, solo { "S" }, arm { "R" };
+    juce::TextButton phase { juce::String (juce::CharPointer_UTF8 ("\xc3\x98")) };   // polarity (phase) invert
     ContextButton ampButton { "NAM AMP" };   // instrument tracks: the instrument (right-click: change / remove)
     MonitorButton mon;
     PowerButton ampPower;
@@ -187,7 +201,9 @@ private:
     RouteList routeList { session, doc, track };
     void showMenu();
     bool trackDragging = false;
-    float level = -100.0f, hold = -100.0f;
+    float level = -100.0f, hold = -100.0f, levelL = -100.0f, holdL = -100.0f, levelR = -100.0f, holdR = -100.0f;
+    int holdTicksL = 0, holdTicksR = 0;
+    bool stereoMeter() const;
     int holdTicks = 0, clipTicks = 0;
     juce::uint32 clipSeen = 0;
     juce::Rectangle<int> meterArea() const;

@@ -87,6 +87,11 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     setup (mute, palette::accent, ids::mute);
     setup (solo, palette::warn, ids::solo);
     setup (arm, palette::bad, ids::armed);
+    phase.setColour (juce::TextButton::buttonOnColourId, palette::warn);
+    phase.setWantsKeyboardFocus (false);
+    phase.setTooltip ("Phase: flips the polarity of this track (selected tracks follow)");
+    phase.onClick = [this] { session.setOnTracks (track, ids::phase, ! (bool) track[ids::phase], true, "Track phase"); };
+    addAndMakeVisible (phase);
     mon.onClick = [this] { session.setOnTracks (track, ids::monitor, ! (bool) track[ids::monitor], false); };
     addAndMakeVisible (mon);
 
@@ -135,6 +140,7 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     session.rigs().statusChanged.addChangeListener (this);
     track.addListener (this);
     addMouseListener (&selectOnTouch, true);
+    addAndMakeVisible (modifierSelect);
     refresh();
 }
 
@@ -659,6 +665,7 @@ void ChannelStrip::refresh()
     drive.setValue ((double) track[ids::drive], juce::dontSendNotification);
     vuMode.setButtonText ((bool) track[ids::vuTrack] ? "TRK" : "DRV");
     mute.setToggleState ((bool) track[ids::mute], juce::dontSendNotification);
+    phase.setToggleState ((bool) track[ids::phase], juce::dontSendNotification);
     solo.setToggleState ((bool) track[ids::solo], juce::dontSendNotification);
     arm.setToggleState ((bool) track[ids::armed], juce::dontSendNotification);
     ampButton.setToggleState (session.trackHasRig (track), juce::dontSendNotification);
@@ -691,6 +698,16 @@ void ChannelStrip::tick()
     meterStep (db, level);
     if (db >= hold) { hold = db; holdTicks = 45; }
     else if (--holdTicks <= 0) hold = juce::jmax (-100.0f, hold - 0.5f);
+    if (stereoMeter())
+    {
+        auto& ml = host.engine.trackMetersL[(size_t) juce::jlimit (0, maxTracks - 1, slot)];
+        auto& mr = host.engine.trackMetersR[(size_t) juce::jlimit (0, maxTracks - 1, slot)];
+        ml.uiTake(); mr.uiTake();
+        const float dl = gainToDb (ml.uiPeak), dr = gainToDb (mr.uiPeak);
+        meterStep (dl, levelL); meterStep (dr, levelR);
+        if (dl >= holdL) { holdL = dl; holdTicksL = 45; } else if (--holdTicksL <= 0) holdL = juce::jmax (-100.0f, holdL - 0.5f);
+        if (dr >= holdR) { holdR = dr; holdTicksR = 45; } else if (--holdTicksR <= 0) holdR = juce::jmax (-100.0f, holdR - 0.5f);
+    }
     if (const auto c = m.clipCount.load(); c != clipSeen) { clipSeen = c; clipTicks = 90; }
     else if (clipTicks > 0) --clipTicks;
     if (showDrive)
@@ -857,7 +874,13 @@ void ChannelStrip::paint (juce::Graphics& g)
     g.setColour (colour);
     g.fillRoundedRectangle (r.removeFromTop (6).toFloat(), 3.0f);
 
-    drawLevelMeter (g, meterArea(), level, hold, clipTicks > 0, true);
+    if (stereoMeter())   // two bars, left and right
+    {
+        const auto m = meterArea();
+        drawLevelMeter (g, m.withWidth (4), levelL, holdL, clipTicks > 0, true);
+        drawLevelMeter (g, m.withTrimmedLeft (6), levelR, holdR, clipTicks > 0, true);
+    }
+    else drawLevelMeter (g, meterArea(), level, hold, clipTicks > 0, true);
     {   // dB lines and numbers beside the fader, at the fader's own positions
         const int cx = fader.getBounds().getCentreX(), numX = meterArea().getX() - 30;
         g.setFont (uiFont (9.5f));
@@ -896,8 +919,15 @@ void ChannelStrip::paint (juce::Graphics& g)
     }
 }
 
+bool ChannelStrip::stereoMeter() const
+{
+    return timeline::kindOf (track) != timeline::TrackKind::audio || (bool) track[ids::inputStereo];
+}
+
 void ChannelStrip::resized()
 {
+    modifierSelect.setBounds (getLocalBounds());
+    modifierSelect.toFront (false);
     auto r = getLocalBounds().reduced (8, 0).withTrimmedTop (44);
     if (showDrive)   // the VU meter, then DRIVE and PAN side by side, each with its name over it
     {
@@ -941,6 +971,8 @@ void ChannelStrip::resized()
     nameLabel.setBounds (getLocalBounds().reduced (5, 0).withTrimmedTop (6).withHeight (24));
     r.removeFromBottom (6);
     r.setTop (juce::jmax (r.getY(), alignTop));   // every strip's fader starts at the same height
+    phase.setBounds (r.removeFromBottom (22).removeFromLeft (30).reduced (1));   // bottom left of the fader
+    r.removeFromBottom (2);
     fader.setBounds (r.withTrimmedRight (16));
 }
 

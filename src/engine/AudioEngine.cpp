@@ -483,6 +483,9 @@ struct AudioEngine::Segment final : GraphMixer::Source
         auto& meter = e.trackMeters[(size_t) juce::jlimit (0, timeline::maxTracks - 1, t.meterSlot)];
         meter.update (L, len);
         meter.update (R, len);
+        const auto k = (size_t) juce::jlimit (0, timeline::maxTracks - 1, t.meterSlot);
+        e.trackMetersL[k].update (L, len);
+        e.trackMetersR[k].update (R, len);
     }
 
     float driveAmount (const PlayTrack& t) const noexcept override
