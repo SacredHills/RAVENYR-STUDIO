@@ -61,8 +61,13 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     drive.setDoubleClickReturnValue (true, 0.0);
     drive.setPopupDisplayEnabled (true, true, nullptr);
     drive.setTooltip ("Drive: tape-style saturation on this strip (after its plugins, before its sends and fader). The meter above shows how hard it is working.");
-    drive.onDragStart = [this] { doc.undo().beginNewTransaction ("Track drive"); };
-    drive.onValueChange = [this] { if (! updating) doc.set (track, ids::drive, drive.getValue()); };
+    drive.onDragStart = [this] { doc.undo().beginNewTransaction ("Track drive"); session.setDriveDragging (true); };
+    drive.onDragEnd = [this] { session.setDriveDragging (false); };
+    drive.onValueChange = [this] {
+        if (updating) return;
+        host.engine.driveLive[(size_t) juce::jlimit (0, maxTracks - 1, slot)].store ((float) drive.getValue() + 1.0f, std::memory_order_relaxed);
+        doc.set (track, ids::drive, drive.getValue());
+    };
     drive.addMouseListener (this, false);   // right-click: the oversampling menu
     addChildComponent (drive);
     vuMode.setTooltip ("What the dial shows: DRV = how hard the Drive is working, TRK = the level of the whole track");

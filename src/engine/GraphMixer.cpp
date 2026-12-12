@@ -208,7 +208,7 @@ void GraphMixer::mix (PlaybackGraph& g, Source& source, float* outL, float* outR
         {
             auto& t = g.tracks[(size_t) i];
             if (preDrive (t))
-                source.driveActivity (t.meterSlot, t.saturator.process (bufL[(size_t) i].data(), bufR[(size_t) i].data(), n, t.drive, t.driveOs, sr));
+                source.driveActivity (t.meterSlot, t.saturator.process (bufL[(size_t) i].data(), bufR[(size_t) i].data(), n, source.driveAmount (t), t.driveOs, sr));
         }
         JobContext ctx { this, &g, n };
         if (workers != nullptr) workers->run ((int) stage.size(), &GraphMixer::processJob, &ctx);
@@ -248,7 +248,7 @@ void GraphMixer::mix (PlaybackGraph& g, Source& source, float* outL, float* outR
             }
             // the strip's Drive knob: saturation after the plugins, before the sends and the fader
             if (! preDrive (t))
-                source.driveActivity (t.meterSlot, t.saturator.process (L, R, n, t.drive, t.driveOs, sr));
+                source.driveActivity (t.meterSlot, t.saturator.process (L, R, n, source.driveAmount (t), t.driveOs, sr));
             for (const auto& s : t.sends)
             {
                 if (! juce::isPositiveAndBelow (s.target, numTracks)) continue;

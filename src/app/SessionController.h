@@ -27,6 +27,8 @@ public:
     void rebind();                     // project replaced
     void deviceChanged() { triggerAsyncUpdate(); }
     void rebuildGraphNow();
+    /** While the Drive knob is dragged the engine takes its value directly; the graph is rebuilt once when the drag ends. */
+    void setDriveDragging (bool b) { driveDragging = b; if (! b) triggerAsyncUpdate(); }
 
     juce::File fileFor (const juce::ValueTree& clip) const;
     std::shared_ptr<const CachedAudio> audioFor (const juce::ValueTree& clip);
@@ -204,6 +206,7 @@ private:
     std::map<juce::String, std::shared_ptr<MidiRecorder>> midiRecorders;
     juce::int64 midiLatencySamples = 0;
     bool sessionActive = false;
+    bool driveDragging = false;
     double recordStartSec = 0.0;
     juce::int64 latencySamples = 0;
     double recordRate = 48000.0;

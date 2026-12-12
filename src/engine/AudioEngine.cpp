@@ -478,6 +478,12 @@ struct AudioEngine::Segment final : GraphMixer::Source
         meter.update (R, len);
     }
 
+    float driveAmount (const PlayTrack& t) const noexcept override
+    {
+        const float v = e.driveLive[(size_t) juce::jlimit (0, timeline::maxTracks - 1, t.meterSlot)].load (std::memory_order_relaxed);
+        return v > 0.0f ? v - 1.0f : t.drive;
+    }
+
     void driveActivity (int slot, float db) noexcept override
     {
         auto& m = e.driveDb[(size_t) juce::jlimit (0, timeline::maxTracks - 1, slot)];
@@ -567,6 +573,7 @@ void AudioEngine::process (const float* const* inputs, int numInputs, float* con
     // ---- pick up a new arrangement snapshot ----
     if (auto* g = pendingGraph.exchange (nullptr))
     {
+        for (auto& d : driveLive) d.store (0.0f, std::memory_order_relaxed);
         // a rebuilt snapshot (e.g. while a fader moves) continues seamlessly: no re-triggered notes, no gain jumps
         if (graph != nullptr)
             for (auto& nt : g->tracks)

@@ -88,6 +88,9 @@ public:
     std::atomic<int> analysisInputChannel { 0 };     // input feeding tuner & input meter
     LevelMeter inputMeter, outputMeterL, outputMeterR;
     std::array<LevelMeter, timeline::maxTracks> trackMeters;
+    /** The Drive knob while it is dragged: the audio thread uses this instead of the snapshot's value, so turning it needs no graph rebuild.
+        Holds the amount + 1 (0 = not set); cleared whenever a new snapshot arrives. */
+    std::array<std::atomic<float>, timeline::maxTracks> driveLive {};
     std::array<std::atomic<float>, timeline::maxTracks> driveDb {};   // per strip: how much its Drive knob changed the level this block (dB, <= 0)
     std::atomic<int> activeInputs { 0 }, activeOutputs { 0 };
 

@@ -23,6 +23,8 @@ public:
         virtual double masterTime() const noexcept { return -1.0; }
         /** How much the Drive knob changed the level of this block, in dB (<= 0), for its meter; index -1 is the master. */
         virtual void driveActivity (int, float) noexcept {}
+        /** The strip's Drive amount for this block (the knob can move it between graph rebuilds). */
+        virtual float driveAmount (const PlayTrack& t) const noexcept { return t.drive; }
     };
 
     void prepare (int maxBlock, double sampleRate);
