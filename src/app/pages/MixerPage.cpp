@@ -642,14 +642,16 @@ void RouteList::mouseDown (const juce::MouseEvent& e)
 void RouteList::mouseDrag (const juce::MouseEvent& e)
 {
     if (! dragSend.isValid() || e.getDistanceFromDragStart() < 3) return;
-    if (! dragged) { doc.undo().beginNewTransaction ("Send level"); dragged = true; }
+    if (! dragged) { doc.undo().beginNewTransaction ("Send level"); dragged = true; session.setSendDragging (true); }
     const double v = juce::jlimit (-60.0, 6.0, dragStartLevel - e.getDistanceFromDragStartY() * 0.25 + e.getDistanceFromDragStartX() * 0.25);
     dragSend.setProperty (ids::level, std::round (v * 10.0) / 10.0, &doc.undo());
+    session.pushLiveSend (track, dragSend, std::round (v * 10.0) / 10.0);
     repaint();
 }
 
 void RouteList::mouseUp (const juce::MouseEvent& e)
 {
+    if (dragged) session.setSendDragging (false);
     if (dragged || ! e.mouseWasClicked()) return;
     const int row = e.y / rowHeight;
     if (row < rowsWanted() - 1) session.showSendMenu (track, sendAt (row), this);
@@ -971,9 +973,9 @@ void ChannelStrip::resized()
     nameLabel.setBounds (getLocalBounds().reduced (5, 0).withTrimmedTop (6).withHeight (24));
     r.removeFromBottom (6);
     r.setTop (juce::jmax (r.getY(), alignTop));   // every strip's fader starts at the same height
-    phase.setBounds (r.removeFromBottom (22).removeFromLeft (30).reduced (1));   // bottom left of the fader
-    r.removeFromBottom (2);
     fader.setBounds (r.withTrimmedRight (16));
+    phase.setBounds (fader.getX(), fader.getBottom() - fader.getTextBoxHeight() - 30, 30, 20);   // beside the fader, at its bottom left
+    phase.toFront (false);
 }
 
 int MixerPage::autoFaderTop() const

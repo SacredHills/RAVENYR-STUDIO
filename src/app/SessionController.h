@@ -30,6 +30,11 @@ public:
     /** While the Drive knob is dragged the engine takes its value directly; the graph is rebuilt once when the drag ends. */
     void setDriveDragging (bool b) { driveDragging = b; if (! b) triggerAsyncUpdate(); }
     /** Fader / pan drags: same idea (tracks without automation only). */
+    void setSendDragging (bool b) { sendDragging = b; if (! b) triggerAsyncUpdate(); }
+    void pushLiveSend (const juce::ValueTree& track, const juce::ValueTree& send, double levelDb)
+    {
+        host.engine.setLiveSend (sendKey (track, send), juce::Decibels::decibelsToGain ((float) levelDb, -96.0f));
+    }
     void setMixDragging (bool b) { mixDragging = b; if (! b) triggerAsyncUpdate(); }
     /** Tells the engine a track's fader / pan right now (without a rebuild). Returns false if that track needs a rebuild (automation). */
     bool pushLiveMix (const juce::ValueTree& t);
@@ -210,7 +215,7 @@ private:
     std::map<juce::String, std::shared_ptr<MidiRecorder>> midiRecorders;
     juce::int64 midiLatencySamples = 0;
     bool sessionActive = false;
-    bool driveDragging = false, mixDragging = false;
+    bool driveDragging = false, mixDragging = false, sendDragging = false;
     double recordStartSec = 0.0;
     juce::int64 latencySamples = 0;
     double recordRate = 48000.0;

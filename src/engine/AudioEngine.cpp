@@ -488,6 +488,13 @@ struct AudioEngine::Segment final : GraphMixer::Source
         e.trackMetersR[k].update (R, len);
     }
 
+    float sendGain (const PlayTrack::Send& s) const noexcept override
+    {
+        for (auto& l : e.sendLive)
+            if (l.key.load (std::memory_order_relaxed) == s.key) return l.gain.load (std::memory_order_relaxed);
+        return s.gain;
+    }
+
     float driveAmount (const PlayTrack& t) const noexcept override
     {
         const float v = e.driveLive[(size_t) juce::jlimit (0, timeline::maxTracks - 1, t.meterSlot)].load (std::memory_order_relaxed);
@@ -586,6 +593,7 @@ void AudioEngine::process (const float* const* inputs, int numInputs, float* con
         for (auto& d : driveLive) d.store (0.0f, std::memory_order_relaxed);
         for (auto& d : gainLive) d.store (0.0f, std::memory_order_relaxed);
         for (auto& d : panLive) d.store (0.0f, std::memory_order_relaxed);
+        for (auto& d : sendLive) d.key.store (0);
         // a rebuilt snapshot (e.g. while a fader moves) continues seamlessly: no re-triggered notes, no gain jumps
         if (graph != nullptr)
             for (auto& nt : g->tracks)

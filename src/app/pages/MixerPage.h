@@ -183,7 +183,13 @@ private:
         void mouseDown (const juce::MouseEvent& e) override { owner.mouseDown (e.getEventRelativeTo (&owner)); }
         ChannelStrip& owner;
     } modifierSelect { *this };
-    ScrollSafeSlider fader, pan, drive;
+    /** The fader only takes clicks near its track; the empty space beside it belongs to the strip (so a click there selects it). */
+    struct StripFader : ScrollSafeSlider
+    {
+        bool hitTest (int x, int y) override { return std::abs (x - getWidth() / 2) <= 18 && ScrollSafeSlider::hitTest (x, y); }
+    };
+    StripFader fader;
+    ScrollSafeSlider pan, drive;
     float driveLevel = 0.0f;   // how much the Drive changes the level (dB, 0 or negative), smoothed for the meter
     juce::Rectangle<int> driveMeterArea() const { return { 14, 44 + 2, getWidth() - 28, 44 }; }
     juce::Rectangle<int> driveLabelArea, panLabelArea;

@@ -144,6 +144,11 @@ float applyMasterLanes (PlaybackGraph& g, double timeSec, float* pan) noexcept
     return gain;
 }
 
+juce::int64 sendKey (const juce::ValueTree& track, const juce::ValueTree& send)
+{
+    return (track[ids::id].toString().hashCode64() * 31 + send[ids::target].toString().hashCode64()) | 1;
+}
+
 void panGains (float pan, float gain, float& left, float& right) noexcept
 {
     const float theta = (juce::jlimit (-1.0f, 1.0f, pan) + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
@@ -336,7 +341,8 @@ std::unique_ptr<PlaybackGraph> buildPlaybackGraph (const juce::ValueTree& tracks
                 const int target = indexOf (c[ids::target].toString());
                 if (target < 0 || target == i || (isSourceKind (g->tracks[(size_t) target].kind) && g->tracks[(size_t) target].kind != TrackKind::instrument)) continue;
                 if (g->tracks[(size_t) target].kind == TrackKind::instrument) g->tracks[(size_t) target].instInput = true;
-                pt.sends.push_back ({ target, juce::Decibels::decibelsToGain ((float) (double) c[ids::level], -96.0f), (bool) c[ids::pre] });
+                pt.sends.push_back ({ target, juce::Decibels::decibelsToGain ((float) (double) c[ids::level], -96.0f), (bool) c[ids::pre],
+                                      sendKey (trees[(size_t) i], c) });
             }
     }
     // instrument outputs: bus tracks fed by an extra output of an instrument track

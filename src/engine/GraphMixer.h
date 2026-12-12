@@ -24,6 +24,8 @@ public:
         /** How much the Drive knob changed the level of this block, in dB (<= 0), for its meter; index -1 is the master. */
         virtual void driveActivity (int, float) noexcept {}
         /** The strip's Drive amount for this block (the knob can move it between graph rebuilds). */
+        /** A send's gain for this block (the level can move between graph rebuilds). */
+        virtual float sendGain (const PlayTrack::Send& s) const noexcept { return s.gain; }
         virtual float driveAmount (const PlayTrack& t) const noexcept { return t.drive; }
     };
 

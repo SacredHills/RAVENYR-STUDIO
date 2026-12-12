@@ -292,6 +292,7 @@ void SessionController::valueTreePropertyChanged (juce::ValueTree& node, const j
 {
     if (prop.toString() == "laneHeight" || prop == automation::showLane) return;   // view only
     if (mixDragging && (prop == ids::gainDb || prop == ids::pan) && node.hasType (ids::TRACK) && automation::activeLanes (node).isEmpty()) return;
+    if (sendDragging && prop == ids::level && node.hasType (ids::SEND)) return;   // the engine already has it (sendLive)
     if (driveDragging && prop == ids::drive && node.hasType (ids::TRACK)) return;   // the engine already has it (driveLive)
     if (node.hasType (ids::TRACK) || node.hasType (ids::CLIP) || node.hasType (ids::SEND) || node.hasType (rig::ids::RIG)
         || node.hasType (automation::LANE) || node.hasType (midiclip::MIDI)

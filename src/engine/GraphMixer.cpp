@@ -259,8 +259,8 @@ void GraphMixer::mix (PlaybackGraph& g, Source& source, float* outL, float* outR
                 if (! juce::isPositiveAndBelow (s.target, numTracks)) continue;
                 auto& dstL = g.tracks[(size_t) s.target].instInput ? instL : bufL;   // an instrument takes it as audio input
                 auto& dstR = g.tracks[(size_t) s.target].instInput ? instR : bufR;
-                addScaled (dstL[(size_t) s.target].data(), L, s.gain * (s.pre ? 1.0f : t.gainL), n);
-                addScaled (dstR[(size_t) s.target].data(), R, s.gain * (s.pre ? 1.0f : t.gainR), n);
+                addScaled (dstL[(size_t) s.target].data(), L, source.sendGain (s) * (s.pre ? 1.0f : t.gainL), n);
+                addScaled (dstR[(size_t) s.target].data(), R, source.sendGain (s) * (s.pre ? 1.0f : t.gainR), n);
             }
             for (const auto& s : t.hwSends)
             {

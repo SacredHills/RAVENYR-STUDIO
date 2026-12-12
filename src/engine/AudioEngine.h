@@ -94,6 +94,14 @@ public:
     std::array<std::atomic<float>, timeline::maxTracks> driveLive {};
     /** The same for the fader (dB + 100) and pan (pan + 2) of tracks without automation; 0 = not set. */
     std::array<std::atomic<float>, timeline::maxTracks> gainLive {}, panLive {};
+    /** Send levels being dragged (linear gain by PlayTrack::Send::key); a few at once, cleared with each new snapshot. */
+    struct LiveSend { std::atomic<juce::int64> key { 0 }; std::atomic<float> gain { 0.0f }; };
+    std::array<LiveSend, 8> sendLive;
+    void setLiveSend (juce::int64 key, float gain) noexcept
+    {
+        for (auto& s : sendLive) if (s.key.load() == key) { s.gain.store (gain); return; }
+        for (auto& s : sendLive) if (s.key.load() == 0) { s.gain.store (gain); s.key.store (key); return; }
+    }
     std::array<std::atomic<float>, timeline::maxTracks> driveDb {};   // per strip: how much its Drive knob changed the level this block (dB, <= 0)
     std::atomic<int> activeInputs { 0 }, activeOutputs { 0 };
 

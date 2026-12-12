@@ -43,7 +43,7 @@ struct PlayTrack
     timeline::TrackKind kind = timeline::TrackKind::audio;
     juce::int64 key = 0;                      // hash of the track id: carries audio-thread state into the next snapshot
     int output = -1;                          // index of the bus track this one plays into, -1 = master
-    struct Send { int target = -1; float gain = 0.0f; bool pre = false; };
+    struct Send { int target = -1; float gain = 0.0f; bool pre = false; juce::int64 key = 0; /* identifies the send for live level changes */ };
     std::vector<Send> sends;                  // into FX / bus tracks
     struct AuxOut { int target = -1; int bus = 1; };
     std::vector<AuxOut> auxOuts;              // instrument tracks: extra output buses that play into bus tracks (before the fader)
@@ -151,4 +151,6 @@ void prepareTrackBlock (PlayTrack&, const BlockTiming&, int n) noexcept;
 
 /** Constant-power pan with unity at centre. */
 void panGains (float pan, float gain, float& left, float& right) noexcept;
+/** Identifies a send (track + target) so its level can change while the knob is dragged, without a graph rebuild. Never 0. */
+juce::int64 sendKey (const juce::ValueTree& track, const juce::ValueTree& send);
 } // namespace ff
