@@ -284,9 +284,8 @@ bool SessionController::applyTrackPreset (juce::ValueTree track, const juce::Fil
     return true;
 }
 
-void SessionController::addTrackPresetMenu (juce::PopupMenu& menu, const juce::ValueTree& track, int baseId) const
+void SessionController::addTrackPresetItems (juce::PopupMenu& m, const juce::ValueTree& track, int baseId) const
 {
-    juce::PopupMenu m;
     const int n = tracksForEdit (track).size();
     m.addItem (baseId, "Save this track as a preset...");
     const auto files = trackPresetFolder().findChildFiles (juce::File::findFiles, false, "*.rvntrack");
@@ -296,6 +295,12 @@ void SessionController::addTrackPresetMenu (juce::PopupMenu& menu, const juce::V
     if (! files.isEmpty()) m.addSeparator();
     m.addItem (baseId + 1, "Show the presets folder");
     m.addItem (baseId + 2, "Delete a preset...", ! files.isEmpty());
+}
+
+void SessionController::addTrackPresetMenu (juce::PopupMenu& menu, const juce::ValueTree& track, int baseId) const
+{
+    juce::PopupMenu m;
+    addTrackPresetItems (m, track, baseId);
     menu.addSubMenu ("Track presets", m);
 }
 

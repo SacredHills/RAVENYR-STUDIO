@@ -149,6 +149,7 @@ public:
     static constexpr int width = 168;   // wide enough for a rack slot (rack 168 x 588 = 2:7)
     int wantedFaderTop() const;
     int shownInsertRows() const;
+    int insertGripHeight() const { return showInserts ? 10 : 0; }
     /** The pop-up mixer shows the plugin list on the strip (the mixer page has the rack for that). */
     void setShowInserts (bool b) { showInserts = b; if (b) addAndMakeVisible (insertView); else removeChildComponent (&insertView); resized(); }
     /** The Mixer page's strips have a Drive (saturation) knob with a meter above it; the pop-up mixer does not. */
@@ -156,6 +157,9 @@ public:
     static constexpr int driveHeight = 62;   // the VU meter (48) and the knobs' labels (14); the knobs follow
     int dropSide = 0;   // -1 / +1: a dragged track will land before / after this strip
     int alignTop = 0;   // set by the mixer: the lowest fader top of all strips
+    /** Plugin rows every strip shows when the user has dragged the bar above the faders (-1: as many as the strip has plugins). */
+    static inline int manualInsertRows = -1;
+    static inline juce::PropertiesFile* sharedSettings = nullptr;
 
 private:
     bool showInserts = false, showDrive = false;
@@ -204,6 +208,20 @@ private:
     MonitorButton mon;
     PowerButton ampPower;
     juce::Label nameLabel;
+    juce::TextButton presetButton { "Presets" };   // where the name used to be: save / load a track preset
+    /** The bar above the fader: drag it to give the plugin list more or less room (all strips follow), double-click for automatic. */
+    struct InsertGrip : juce::Component, juce::SettableTooltipClient
+    {
+        explicit InsertGrip (ChannelStrip& o) : owner (o) { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); setTooltip ("Drag to resize the plugin list (double-click: automatic)"); }
+        void paint (juce::Graphics& g) override;
+        void mouseDown (const juce::MouseEvent& e) override;
+        void mouseDrag (const juce::MouseEvent& e) override;
+        void mouseDoubleClick (const juce::MouseEvent&) override;
+        void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+        void mouseExit (const juce::MouseEvent&) override { repaint(); }
+        ChannelStrip& owner;
+        int startRows = 1, startY = 0;
+    } insertGrip { *this };
     InsertList insertList { session, track };
     juce::Viewport insertView;   // the plugin list scrolls when there are more plugins than room
     RouteList routeList { session, doc, track };

@@ -106,6 +106,7 @@ public:
     bool handleGroupMenu (int result, const juce::ValueTree& track, int baseId);
     /** "Track presets" submenu (ids from baseId, up to baseId+200): saves a track's plugins, amp, fader / pan / drive / phase as a
         file in Documents-style app data and loads one onto the track (every selected track when it is one of them). */
+    void addTrackPresetItems (juce::PopupMenu& menu, const juce::ValueTree& track, int baseId) const;
     void addTrackPresetMenu (juce::PopupMenu& menu, const juce::ValueTree& track, int baseId) const;
     bool handleTrackPresetMenu (int result, const juce::ValueTree& track, int baseId);
     static juce::File trackPresetFolder();

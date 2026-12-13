@@ -129,6 +129,18 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
         doc.set (track, ids::name, n);
     };
     addAndMakeVisible (nameLabel);
+    presetButton.setWantsKeyboardFocus (false);
+    presetButton.setTooltip ("Track presets: save this track's plugins, amp and mix settings, or load one");
+    presetButton.onClick = [this] {
+        juce::PopupMenu m;
+        session.addTrackPresetItems (m, track, 1100);
+        juce::Component::SafePointer<ChannelStrip> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton).withMinimumWidth (presetButton.getWidth()), [safe] (int r) {
+            if (safe != nullptr && r != 0) safe->session.handleTrackPresetMenu (r, safe->track, 1100);
+        });
+    };
+    addChildComponent (presetButton);   // the pop-up mixer's strips; the Mixer page has a + Preset row in its racks
+    addAndMakeVisible (insertGrip);
     routeList.setTooltip ("Sends (drag a send up / down for its level, click for options) and where this track plays into "
                           "(click to route it to a bus, or add sends)");
     addAndMakeVisible (routeList);
@@ -142,7 +154,7 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     track.addListener (this);
     addMouseListener (&selectOnTouch, true);
     addAndMakeVisible (modifierSelect);
-    for (auto* b : { &mute, &solo, &arm, &phase }) b->addMouseListener (&dragForward, false);
+    for (auto* b : { &mute, &solo, &arm, &phase, &presetButton }) b->addMouseListener (&dragForward, false);
     refresh();
 }
 
@@ -384,7 +396,7 @@ void RackView::rebuild()
     int y = 0;
     const bool canAdd = n < rig::maxInserts && session.plugins != nullptr;
     if (session.trackHasRig (track)) { rows.push_back ({ 0, -1, y }); y += slotH; }
-    const int collapsed = (int) rows.size() + n + (canAdd ? 1 : 0);
+    const int collapsed = (int) rows.size() + n + (canAdd ? 2 : 1);
     const int ph = juce::jmax (220, vp.getHeight() - collapsed * slotH - 4);   // the panel fills the rack
     int panelY = -1;
     for (int i = 0; i < n; ++i)
@@ -393,6 +405,7 @@ void RackView::rebuild()
         y += slotH;
         if (i == expanded && panel != nullptr) { panelY = y; y += ph + 4; }
     }
+    rows.push_back ({ 3, -1, y }); y += slotH;   // + Preset, above + Add plugin
     if (canAdd) { rows.push_back ({ 2, -1, y }); y += slotH; }
     const bool scrolls = y > vp.getHeight();
     const int w = vp.getWidth() - (scrolls ? vp.getScrollBarThickness() + 1 : 0);
@@ -424,13 +437,13 @@ const RackView::Row* RackView::rowAt (int y) const
 void RackView::drawRowHeader (juce::Graphics& g, const Row& row, int w)
 {
     auto r = juce::Rectangle<int> (0, row.y, w, slotH - 2).toFloat();
-    if (row.kind == 2)
+    if (row.kind == 2 || row.kind == 3)
     {
         g.setColour (palette::outline);
         g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
         g.setColour (palette::textDim);
         g.setFont (uiFont (11.0f));
-        g.drawText ("+ Add plugin", r, juce::Justification::centred);
+        g.drawText (row.kind == 3 ? "+ Preset" : "+ Add plugin", r, juce::Justification::centred);
         return;
     }
     bool bypassed, builtIn = false, isOpen = false, failed = false, loading = false, loaded = true;
@@ -516,7 +529,7 @@ void RackView::paintContent (juce::Graphics& g)
     {
         g.setColour (palette::textDim.withAlpha (0.7f));
         g.setFont (uiFont (10.5f));
-        g.drawFittedText ("Empty rack. Add a built-in or VST3 plugin.", juce::Rectangle<int> (6, slotH + 6, w - 12, 40), juce::Justification::centredTop, 2);
+        g.drawFittedText ("Empty rack. Add a built-in or VST3 plugin.", juce::Rectangle<int> (6, slotH * 2 + 6, w - 12, 40), juce::Justification::centredTop, 2);
     }
 }
 
@@ -524,7 +537,7 @@ void RackView::contentDrag (const juce::MouseEvent& e)
 {
     if (dragging || e.mods.isPopupMenu() || e.getDistanceFromDragStart() < 5) return;
     const auto* row = rowAt (e.getMouseDownY());
-    if (row == nullptr || row->kind == 2) return;
+    if (row == nullptr || row->kind >= 2) return;
     if (auto* c = juce::DragAndDropContainer::findParentDragContainerFor (this))
     {
         dragging = true;
@@ -544,6 +557,14 @@ void RackView::contentUp (const juce::MouseEvent& e)
     const int w = content.getWidth();
     const bool onLed = e.x > w - 20, onOpen = e.x > w - 46 && e.x <= w - 20;
     if (row->kind == 2) { session.showAddInsertMenu (track, this); return; }
+    if (row->kind == 3)
+    {
+        juce::PopupMenu m;
+        session.addTrackPresetItems (m, track, 1100);
+        auto t = track;
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, t] (int r) { if (r != 0) session.handleTrackPresetMenu (r, t, 1100); });
+        return;
+    }
     if (row->kind == 0)
     {
         if (e.mods.isPopupMenu()) session.showAmpMenu (track, this);
@@ -832,7 +853,7 @@ void ChannelStrip::itemDropped (const SourceDetails& d)
 
 void ChannelStrip::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (e.y < 34) nameLabel.showEditor();
+    if (e.y > getHeight() - 34) nameLabel.showEditor();
 }
 
 void ChannelStrip::showMenu()
@@ -987,18 +1008,36 @@ void ChannelStrip::resized()
     // the plugin area is always the same height, so adding plugins never changes the fader (more plugins scroll)
     const int insRows = shownInsertRows(), insContent = juce::jmax (insRows, insertList.rowsWanted()) * InsertList::rowHeight;
     const int routesH = routeList.rowsWanted() * RouteList::rowHeight;
-    const int roomBottom = juce::jmax (r.getY(), (alignTop > 0 ? alignTop : getHeight()) - 6 - routesH - (insRows > 0 ? 6 : 0));
-    const int insH = juce::jmin (insRows * InsertList::rowHeight, roomBottom - r.getY());
+    const int gripH = insertGripHeight();
+    // the plugin list at the top, then the bar to resize it, then the output / sends right above the fader
+    const int naturalFaderTop = r.getY() + insRows * InsertList::rowHeight + (insRows > 0 ? 6 : 0) + gripH + routesH + 6;
+    const int faderY = juce::jmax (naturalFaderTop, alignTop);
+    const int routesY = showInserts ? faderY - 6 - routesH : -1;
+    const int insBottom = showInserts ? routesY - gripH - (insRows > 0 ? 6 : 0) : (alignTop > 0 ? alignTop : getHeight()) - 6 - routesH - (insRows > 0 ? 6 : 0);
+    const int insH = juce::jmin (insRows * InsertList::rowHeight, juce::jmax (r.getY(), insBottom) - r.getY());
     insertView.setBounds (r.removeFromTop (juce::jmax (0, insH)));
     const bool scrolls = insContent > insH;
     insertList.setSize (insertView.getWidth() - (scrolls ? insertView.getScrollBarThickness() + 1 : 0), insContent);
     r.removeFromTop (insRows > 0 ? 6 : 0);
-    routeList.setBounds (r.removeFromTop (routesH));
-    r.removeFromTop (6);
-    nameLabel.setBounds (getLocalBounds().reduced (5, 0).withTrimmedTop (6).withHeight (24));
-    r.removeFromBottom (6);
+    if (showInserts)
+    {
+        routeList.setBounds (r.withY (routesY).withHeight (routesH));
+        insertGrip.setBounds (getLocalBounds().reduced (8, 0).withY (routesY - gripH).withHeight (gripH));
+        r.setTop (juce::jmax (r.getY(), routesY + routesH + 6));
+    }
+    else
+    {
+        routeList.setBounds (r.removeFromTop (routesH));
+        r.removeFromTop (6);
+        insertGrip.setBounds ({});
+    }
+    presetButton.setBounds (getLocalBounds().reduced (10, 0).withTrimmedTop (9).withHeight (22));
+    nameLabel.setBounds (getLocalBounds().reduced (5, 0).removeFromBottom (24).translated (0, -4));
+    r.removeFromBottom (30);   // the name sits under the fader
     r.setTop (juce::jmax (r.getY(), alignTop));   // every strip's fader starts at the same height
     fader.setBounds (r.withTrimmedRight (16));
+    insertGrip.setVisible (showInserts);
+    presetButton.setVisible (showInserts);
     phase.setBounds (fader.getX(), fader.getBottom() - fader.getTextBoxHeight() - 30, 30, 20);   // beside the fader, at its bottom left
     phase.toFront (false);
 }
@@ -1045,17 +1084,50 @@ void MixerPage::RackDivider::paint (juce::Graphics& g)
             g.fillEllipse ((float) st->getBounds().getCentreX() + (float) k * 6.0f, r.getCentreY() - 1.0f, 2.0f, 2.0f);
 }
 
+void ChannelStrip::InsertGrip::paint (juce::Graphics& g)
+{
+    const bool hot = isMouseOverOrDragging();
+    auto r = getLocalBounds().toFloat().reduced (0.0f, 3.0f);
+    g.setColour ((hot ? palette::accent : palette::outline.brighter (0.3f)).withAlpha (hot ? 0.9f : 0.6f));
+    g.fillRoundedRectangle (r, 2.0f);
+    g.setColour (palette::bg);
+    for (int k = -1; k <= 1; ++k) g.fillEllipse (r.getCentreX() + (float) k * 6.0f - 1.0f, r.getCentreY() - 1.0f, 2.0f, 2.0f);
+}
+
+void ChannelStrip::InsertGrip::mouseDown (const juce::MouseEvent& e)
+{
+    // rows on screen now: this strip's own plus the empty room that lines its fader up with the tallest strip
+    const int gap = juce::jmax (0, owner.alignTop - owner.wantedFaderTop());
+    startRows = owner.shownInsertRows() + gap / InsertList::rowHeight;
+    startY = e.getScreenY();
+}
+
+void ChannelStrip::InsertGrip::mouseDrag (const juce::MouseEvent& e)
+{
+    const int rows = juce::jlimit (1, 16, startRows + juce::roundToInt ((float) (e.getScreenY() - startY) / (float) InsertList::rowHeight));
+    if (rows == manualInsertRows) return;
+    manualInsertRows = rows;
+    if (sharedSettings != nullptr) sharedSettings->setValue ("insertRows", rows);
+}
+
+void ChannelStrip::InsertGrip::mouseDoubleClick (const juce::MouseEvent&)
+{
+    manualInsertRows = -1;
+    if (sharedSettings != nullptr) sharedSettings->setValue ("insertRows", -1);
+}
+
 int ChannelStrip::shownInsertRows() const
 {
     // as tall as the plugin list (+ Plugin row included): it grows with every plugin added, and scrolls past maxRows
-    return showInserts ? juce::jlimit (1, InsertList::maxRows, insertList.rowsWanted()) : 0;
+    if (! showInserts) return 0;
+    return manualInsertRows > 0 ? manualInsertRows : juce::jlimit (1, InsertList::maxRows, insertList.rowsWanted());
 }
 
 int ChannelStrip::wantedFaderTop() const
 {
     const int ins = shownInsertRows(), routes = routeList.rowsWanted();
     return 44 + (showDrive ? driveHeight : 0) + 40 + 6 + 24 + (isInstrumentTrack (track) ? 30 : 6) + ins * InsertList::rowHeight + (ins > 0 ? 6 : 0)
-           + routes * RouteList::rowHeight + 6;
+           + routes * RouteList::rowHeight + 6 + insertGripHeight();
 }
 
 // ------------------------------------------------------------------ pop-up mixer
@@ -1063,6 +1135,8 @@ int ChannelStrip::wantedFaderTop() const
 MiniMixer::MiniMixer (ProjectDocument& d, EngineHost& h, SessionController& sc, juce::PropertiesFile& st)
     : doc (d), host (h), session (sc), settings (st), mainMeterL (h.engine.outputMeterL), mainMeterR (h.engine.outputMeterR)
 {
+    ChannelStrip::sharedSettings = &settings;
+    ChannelStrip::manualInsertRows = settings.getIntValue ("insertRows", -1);
     view.setViewedComponent (&holder, false);
     view.setScrollBarsShown (false, true);
     addAndMakeVisible (view);
