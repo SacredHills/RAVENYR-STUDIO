@@ -15,6 +15,7 @@ class InsertList : public juce::Component, public juce::SettableTooltipClient, p
 public:
     InsertList (SessionController& s, juce::ValueTree t) : session (s), track (t) {}
     int rowsWanted() const;
+    bool showAddRow = true;   // the editor mixer has a + button on the strip's top instead
     static constexpr int rowHeight = 20;
     static constexpr int visibleRows = 4;
     static constexpr int maxRows = 8;   // a strip's plugin list grows with its plugins up to this many rows, then scrolls
@@ -151,7 +152,7 @@ public:
     int shownInsertRows() const;
     int insertGripHeight() const { return showInserts ? 10 : 0; }
     /** The pop-up mixer shows the plugin list on the strip (the mixer page has the rack for that). */
-    void setShowInserts (bool b) { showInserts = b; if (b) addAndMakeVisible (insertView); else removeChildComponent (&insertView); resized(); }
+    void setShowInserts (bool b) { showInserts = b; insertList.showAddRow = ! b; if (b) addAndMakeVisible (insertView); else removeChildComponent (&insertView); resized(); }
     /** The Mixer page's strips have a Drive (saturation) knob with a meter above it; the pop-up mixer does not. */
     void setShowDrive (bool b) { showDrive = b; drive.setVisible (b); vuMode.setVisible (b); resized(); }
     static constexpr int driveHeight = 62;   // the VU meter (48) and the knobs' labels (14); the knobs follow
@@ -208,7 +209,7 @@ private:
     MonitorButton mon;
     PowerButton ampPower;
     juce::Label nameLabel;
-    juce::TextButton presetButton { "Presets" };   // where the name used to be: save / load a track preset
+    juce::TextButton addPluginButton { "+" }, presetButton { juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe")) };   // where the name used to be: add a plugin, track presets
     /** The bar above the fader: drag it to give the plugin list more or less room (all strips follow), double-click for automatic. */
     struct InsertGrip : juce::Component, juce::SettableTooltipClient
     {
