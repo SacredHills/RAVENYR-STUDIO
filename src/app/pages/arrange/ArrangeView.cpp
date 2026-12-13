@@ -556,6 +556,7 @@ void TrackHeader::showMenu()
         colours.addColouredItem (100 + i, "Colour " + juce::String (i + 1), juce::Colour::fromString (trackPalette()[i]));
     m.addSubMenu ("Colour", colours);
     owner.session.addGroupMenu (m, track, 700);
+    owner.session.addTrackPresetMenu (m, track, 1100);
     if (! isFolder (track)) owner.session.addFolderMenu (m, track, 900);
     else m.addItem (30, (bool) track[ids::collapsed] ? "Open folder" : "Collapse folder");
     m.addSeparator();
@@ -567,7 +568,7 @@ void TrackHeader::showMenu()
     }
     else m.addItem (10, "Add NAM amp...");
     m.addItem (12, "Add plugin...", owner.session.plugins != nullptr && rig::numInserts (track) < rig::maxInserts);
-    m.addItem (13, "Output and sends  (now: " + owner.session.outputName (track) + ")...");
+    owner.session.addRoutingMenu (m, track, 2000);
     if (isAudioTrack (track))
         m.addItem (18, "Stereo track (records an input pair)", true, (bool) track[ids::inputStereo]);
     if (isInstrumentTrack (track))
@@ -597,13 +598,12 @@ void TrackHeader::showMenu()
         auto t = safe->track;
         auto tracks = o.doc.tracks();
         const int idx = tracks.indexOf (t);
-        if (o.session.handleGroupMenu (r, t, 700) || o.session.handleFolderMenu (r, t, 900)) return;
+        if (o.session.handleGroupMenu (r, t, 700) || o.session.handleFolderMenu (r, t, 900) || o.session.handleTrackPresetMenu (r, t, 1100) || o.session.handleRoutingMenu (r, t, 2000, safe.getComponent())) return;
         if (r == 30) { o.session.toggleFolder (t); return; }
         if (r == 1) safe->name.showEditor();
         else if (r == 10) o.session.addTrackRig (t);
         else if (r == 11) o.session.removeTrackRig (t);
         else if (r == 12) o.session.showAddInsertMenu (t, safe.getComponent());
-        else if (r == 13) o.session.showRoutingMenu (t, safe.getComponent());
         else if (r == 14) o.session.showInstrumentMenu (t, safe.getComponent());
         else if (r == 15) o.session.openInstrument (t);
         else if (r == 18) o.session.setTrackStereo (t, ! (bool) t[ids::inputStereo]);

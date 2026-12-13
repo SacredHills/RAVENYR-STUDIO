@@ -864,8 +864,12 @@ public:
         l.add (param ("size", "Size", 0.0f, 100.0f, 50.0f, "%"));
         l.add (param ("decay", "Decay", 0.2f, 12.0f, 2.2f, "s", 2.0f));
         l.add (param ("damping", "Damping", 0.0f, 100.0f, 40.0f, "%"));
+        l.add (param ("diffusion", "Diffusion", 0.0f, 100.0f, 70.0f, "%"));
+        l.add (param ("bass", "Bass decay", 25.0f, 200.0f, 100.0f, "%"));
         l.add (param ("predelay", "Pre-delay", 0.0f, 200.0f, 15.0f, "ms", 40.0f));
+        l.add (param ("early", "Early", 0.0f, 100.0f, 35.0f, "%"));
         l.add (param ("lowCut", "Low cut", 20.0f, 800.0f, 120.0f, "Hz", 150.0f));
+        l.add (param ("highCut", "High cut", 1000.0f, 20000.0f, 14000.0f, "Hz", 5000.0f));
         l.add (param ("width", "Width", 0.0f, 100.0f, 100.0f, "%"));
         l.add (param ("mix", "Mix", 0.0f, 100.0f, 25.0f, "%"));
         return l;
@@ -876,7 +880,9 @@ public:
         const double sr = sampleRate();
         for (auto& l : lines) l.assign ((size_t) (sr * 0.45) + 16, 0.0f);
         for (size_t k = 0; k < diff.size(); ++k) diff[k].assign ((size_t) (sr * diffMs[k] * 0.001) + 2, 0.0f);
-        pre.assign ((size_t) (sr * 0.21) + 2, 0.0f);
+        pre.assign ((size_t) (sr * 0.36) + 2, 0.0f);
+        std::fill (lpB.begin(), lpB.end(), 0.0f);
+        hcL.reset(); hcR.reset();
         std::fill (pos.begin(), pos.end(), 0);
         std::fill (dpos.begin(), dpos.end(), 0);
         std::fill (lp.begin(), lp.end(), 0.0f);
@@ -902,20 +908,26 @@ public:
         const float size = ty.size * (0.5f + 1.5f * p ("size") * 0.01f);
         const float decay = juce::jmax (0.1f, p ("decay") * ty.decay), mix = p ("mix") * 0.01f, width = p ("width") * 0.01f * ty.spread;
         const float damp = juce::jlimit (0.0f, 0.97f, 0.05f + 0.9f * p ("damping") * 0.01f + ty.damping);
-        const float dg = ty.diffusion;
+        const float dg = juce::jlimit (0.0f, 0.85f, ty.diffusion * p ("diffusion") / 70.0f);
+        const float erGain = ty.spring ? 0.0f : p ("early") * 0.01f * 0.8f, erScale = juce::jlimit (0.4f, 2.0f, size);
+        const float bassMult = juce::jmax (0.25f, p ("bass") * 0.01f);
+        const float lowA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 250.0f / (float) sr);
+        hcL.set (Biquad::lowPass, sr, juce::jlimit (1000.0, 0.45 * sr, (double) p ("highCut")), 0.707);
+        hcR.set (Biquad::lowPass, sr, juce::jlimit (1000.0, 0.45 * sr, (double) p ("highCut")), 0.707);
         const int preLen = (int) pre.size();
-        const int preD = juce::jlimit (0, preLen - 1, (int) (p ("predelay") * 0.001 * sr));
+        const int preD = juce::jlimit (0, (int) (sr * 0.2), (int) (p ("predelay") * 0.001 * sr));
         hp.set (Biquad::highPass, sr, ty.spring ? juce::jmax (300.0f, p ("lowCut")) : p ("lowCut"), 0.707);
         springLp.set (Biquad::lowPass, sr, 4200.0, 0.8);
         const double modDepth = ty.mod * sr / 48000.0;
         const double lfoInc = juce::MathConstants<double>::twoPi * 0.7 / sr;
         std::array<double, numLines> len {};
-        std::array<float, numLines> g {};
+        std::array<float, numLines> g {}, gLow {};
         for (int k = 0; k < numLines; ++k)
         {
             const int maxLen = (int) lines[(size_t) k].size() - 4 - (int) modDepth;
             len[(size_t) k] = juce::jlimit (8.0, (double) maxLen, lineMs[(size_t) k] * size * 0.001 * sr);
             g[(size_t) k] = std::pow (10.0f, -3.0f * (float) len[(size_t) k] / (decay * (float) sr));
+            gLow[(size_t) k] = std::pow (10.0f, -3.0f * (float) len[(size_t) k] / (decay * bassMult * (float) sr));
         }
         for (int i = 0; i < n; ++i)
         {
@@ -923,6 +935,16 @@ public:
             pre[(size_t) prePos] = 0.5f * (inL + inR);
             int rp = prePos - preD;
             if (rp < 0) rp += preLen;
+            float erL = 0.0f, erR = 0.0f;
+            if (erGain > 0.0f)   // early reflections: a stereo multitap off the pre-delayed input
+                for (int t = 0; t < numEr; ++t)
+                {
+                    int a = prePos - preD - (int) (erMsL[(size_t) t] * erScale * 0.001 * sr), b = prePos - preD - (int) (erMsR[(size_t) t] * erScale * 0.001 * sr);
+                    if (a < 0) a += preLen;
+                    if (b < 0) b += preLen;
+                    erL += erG[(size_t) t] * pre[(size_t) a];
+                    erR += erG[(size_t) t] * pre[(size_t) b];
+                }
             float x = hp.process (pre[(size_t) rp]);
             prePos = (prePos + 1) % preLen;
             for (size_t k = 0; k < diff.size(); ++k)   // input diffusion
@@ -958,11 +980,14 @@ public:
             for (int k = 0; k < numLines; ++k)
             {
                 auto& line = lines[(size_t) k];
-                line[(size_t) pos[(size_t) k]] = (out[(size_t) k] - sum) * g[(size_t) k] + x * ((k & 1) ? -0.35f : 0.35f);
+                const float fb = out[(size_t) k] - sum;
+                auto& lb = lpB[(size_t) k];
+                lb += lowA * (fb - lb);   // the bass band decays on its own clock
+                line[(size_t) pos[(size_t) k]] = (fb - lb) * g[(size_t) k] + lb * gLow[(size_t) k] + x * ((k & 1) ? -0.35f : 0.35f);
                 pos[(size_t) k] = (pos[(size_t) k] + 1) % (int) line.size();
                 if (k & 1) wr += out[(size_t) k]; else wl += out[(size_t) k];
             }
-            wl *= 0.5f; wr *= 0.5f;
+            wl = wl * 0.5f + erL * erGain; wr = wr * 0.5f + erR * erGain;
             if (ty.spring)   // dispersion: a chain of first-order all-passes makes the springy "drip"
             {
                 for (auto& c : chirp)
@@ -976,8 +1001,8 @@ public:
                 wr = 0.8f * wr + 0.2f * wl;
             }
             const float mid = 0.5f * (wl + wr), side = 0.5f * (wl - wr) * width;
-            wl = mid + side;
-            wr = mid - side;
+            wl = hcL.process (mid + side);
+            wr = hcR.process (mid - side);
             L[i] = inL * (1.0f - mix) + wl * mix;
             if (R != nullptr) R[i] = inR * (1.0f - mix) + wr * mix;
             else L[i] = inL * (1.0f - mix) + mid * mix;
@@ -987,18 +1012,23 @@ public:
 private:
     static constexpr int numLines = 8;
     static constexpr std::array<float, numLines> lineMs { 29.7f, 37.1f, 41.1f, 43.7f, 53.0f, 59.9f, 67.7f, 73.1f };
-    static constexpr std::array<float, 4> diffMs { 4.7f, 3.6f, 12.7f, 9.3f };
+    static constexpr std::array<float, 6> diffMs { 4.7f, 3.6f, 12.7f, 9.3f, 7.9f, 16.1f };
+    static constexpr int numEr = 8;
+    static constexpr std::array<float, numEr> erMsL { 5.3f, 11.7f, 17.9f, 26.3f, 34.1f, 43.7f, 55.9f, 71.3f };
+    static constexpr std::array<float, numEr> erMsR { 7.9f, 14.3f, 21.1f, 29.9f, 38.9f, 49.7f, 62.3f, 79.7f };
+    static constexpr std::array<float, numEr> erG { 0.85f, -0.72f, 0.64f, -0.55f, 0.46f, -0.38f, 0.30f, -0.24f };
     std::array<std::vector<float>, numLines> lines;
     std::array<int, numLines> pos {};
     std::array<float, numLines> lp {};
-    std::array<std::vector<float>, 4> diff;
-    std::array<int, 4> dpos {};
+    std::array<std::vector<float>, 6> diff;
+    std::array<int, 6> dpos {};
+    std::array<float, numLines> lpB {};
     std::vector<float> pre;
     int prePos = 0, lastType = -1;
     double lfo = 0.0;
     struct ChirpStage { float xl = 0, yl = 0, xr = 0, yr = 0; };
     std::array<ChirpStage, 16> chirp {};
-    Biquad hp, springLp;
+    Biquad hp, springLp, hcL, hcR;
 };
 
 // =====================================================================================================  console EQ
@@ -1785,7 +1815,7 @@ const std::vector<Info>& all()
         { "fretforge:comp", "Compressor", "Dynamics", "Smooth compressor with soft knee and parallel mix." },
         { "fretforge:delay", "Delay", "Delay", "Stereo or ping-pong delay with filtered repeats." },
         { "fretforge:chorus", "Chorus", "Modulation", "Stereo chorus." },
-        { "fretforge:reverb", "Reverb", "Reverb", "Room to hall reverb. On an FX track, set Mix to 100 %." },
+        { "fretforge:reverb", "Reverb", "Reverb", "Room, plate, hall and cathedral reverb with early reflections, diffusion, separate bass decay and a high cut. On an FX track, set Mix to 100 %." },
         { "fretforge:limiter", "Limiter", "Dynamics", "Look-ahead brick-wall limiter: nothing gets past the ceiling. Put it last on the master." },
         { "fretforge:nam", "NAM Amp", "Amp", "Neural Amp Modeler capture with up to two cabinet impulse responses: noise gate, amp, tone controls and cabinet in one plugin. Capture and cabinets are saved with the project." },
         { "fretforge:synth", "Basic Synth", "Synth", "Polyphonic synth: two detuned oscillators, resonant filter with envelope.", true },

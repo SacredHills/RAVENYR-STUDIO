@@ -16,7 +16,8 @@ public:
     InsertList (SessionController& s, juce::ValueTree t) : session (s), track (t) {}
     int rowsWanted() const;
     static constexpr int rowHeight = 20;
-    static constexpr int visibleRows = 4;   // the plugin area of a strip is this tall whatever the plugin count (more scroll)
+    static constexpr int visibleRows = 4;
+    static constexpr int maxRows = 8;   // a strip's plugin list grows with its plugins up to this many rows, then scrolls
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -147,6 +148,7 @@ public:
     void tick();
     static constexpr int width = 168;   // wide enough for a rack slot (rack 168 x 588 = 2:7)
     int wantedFaderTop() const;
+    int shownInsertRows() const;
     /** The pop-up mixer shows the plugin list on the strip (the mixer page has the rack for that). */
     void setShowInserts (bool b) { showInserts = b; if (b) addAndMakeVisible (insertView); else removeChildComponent (&insertView); resized(); }
     /** The Mixer page's strips have a Drive (saturation) knob with a meter above it; the pop-up mixer does not. */
@@ -256,7 +258,7 @@ private:
     std::unique_ptr<InsertList> mainInserts;
     juce::Viewport mainInsertView;
     static constexpr int mainW = 118;
-    int lastMainRows = -1, syncTick = 0;
+    int lastMainRows = -1, syncTick = 0, lastAutoTop = -1;
     bool rebuildPending = false;
     void rebuild();
     void timerCallback() override;

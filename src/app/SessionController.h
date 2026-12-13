@@ -55,6 +55,9 @@ public:
     void setOutput (juce::ValueTree track, const juce::String& busId);
     /** Output and sends menu for a track: pick its bus, add sends, or make a new bus / FX track for it. */
     void showRoutingMenu (juce::ValueTree track, juce::Component* target);
+    /** The Output and Add send submenus (and the track's sends) inside another menu, ids baseId+1..baseId+899; the handler returns true if it took the result. */
+    void addRoutingMenu (juce::PopupMenu& menu, juce::ValueTree track, int baseId);
+    bool handleRoutingMenu (int result, juce::ValueTree track, int baseId, juce::Component* target);
     /** Level / pre-post / remove for one send. */
     void showSendMenu (juce::ValueTree track, juce::ValueTree send, juce::Component* target);
     /** "Master" or the bus name. */
@@ -101,6 +104,14 @@ public:
     /** "Group" submenu for a track's menu (ids from baseId) and its handler (returns true if it handled `result`). */
     void addGroupMenu (juce::PopupMenu& menu, const juce::ValueTree& track, int baseId) const;
     bool handleGroupMenu (int result, const juce::ValueTree& track, int baseId);
+    /** "Track presets" submenu (ids from baseId, up to baseId+200): saves a track's plugins, amp, fader / pan / drive / phase as a
+        file in Documents-style app data and loads one onto the track (every selected track when it is one of them). */
+    void addTrackPresetMenu (juce::PopupMenu& menu, const juce::ValueTree& track, int baseId) const;
+    bool handleTrackPresetMenu (int result, const juce::ValueTree& track, int baseId);
+    static juce::File trackPresetFolder();
+    static bool saveTrackPreset (const juce::ValueTree& track, const juce::File& file);
+    /** Replaces the track's plugins / amp / mix settings with the preset's, as one undo step. Returns false for a bad file. */
+    bool applyTrackPreset (juce::ValueTree track, const juce::File& file);
     /** Sets a property on every track in linkedTracks(clicked). */
     void setOnTracks (const juce::ValueTree& clicked, const juce::Identifier& id, const juce::var& value, bool undoable,
                       const juce::String& undoName = {});

@@ -227,6 +227,117 @@ void SessionController::addGroupMenu (juce::PopupMenu& menu, const juce::ValueTr
     menu.addSubMenu ("Group" + (current.isNotEmpty() ? "  (" + current + ")" : juce::String()), g);
 }
 
+// ------------------------------------------------------------------ track presets
+
+juce::File SessionController::trackPresetFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("RAVENYR").getChildFile ("Track Presets");
+}
+
+namespace
+{
+    const juce::StringArray presetProps { "gainDb", "pan", "drive", "driveOs", "drivePre", "phase" };
+    bool isPresetChild (const juce::ValueTree& c)
+    {
+        return c.hasType (rig::ids::INSERTS) || c.hasType (rig::ids::RIG) || c.hasType (midiclip::INSTRUMENT);
+    }
+}
+
+bool SessionController::saveTrackPreset (const juce::ValueTree& track, const juce::File& file)
+{
+    juce::ValueTree p ("TRACKPRESET");
+    p.setProperty ("kind", track[ids::kind].toString(), nullptr);
+    for (auto& name : presetProps)
+        if (track.hasProperty (juce::Identifier (name))) p.setProperty (juce::Identifier (name), track[juce::Identifier (name)], nullptr);
+    for (auto c : track)
+        if (isPresetChild (c)) p.appendChild (c.createCopy(), nullptr);
+    file.getParentDirectory().createDirectory();
+    return file.replaceWithText (p.toXmlString());
+}
+
+bool SessionController::applyTrackPreset (juce::ValueTree track, const juce::File& file)
+{
+    auto xml = juce::XmlDocument::parse (file);
+    if (xml == nullptr || ! xml->hasTagName ("TRACKPRESET")) return false;
+    const auto p = juce::ValueTree::fromXml (*xml);
+    auto* um = &doc.undo();
+    um->beginNewTransaction ("Load track preset");
+    for (auto& name : presetProps)
+    {
+        const juce::Identifier id (name);
+        if (p.hasProperty (id)) track.setProperty (id, p[id], um);
+        else track.removeProperty (id, um);
+    }
+    const bool keepInstrument = isInstrumentTrack (track) && p.getChildWithName (midiclip::INSTRUMENT).isValid();
+    for (int i = track.getNumChildren(); --i >= 0;)
+    {
+        auto c = track.getChild (i);
+        if (c.hasType (rig::ids::INSERTS) || c.hasType (rig::ids::RIG) || (c.hasType (midiclip::INSTRUMENT) && keepInstrument))
+            track.removeChild (i, um);
+    }
+    for (auto c : p)
+    {
+        if (c.hasType (midiclip::INSTRUMENT) && ! keepInstrument) continue;
+        if (c.hasType (rig::ids::RIG) && ! isAudioTrack (track) && kindOf (track) != TrackKind::bus && kindOf (track) != TrackKind::fx) continue;
+        track.appendChild (c.createCopy(), um);
+    }
+    return true;
+}
+
+void SessionController::addTrackPresetMenu (juce::PopupMenu& menu, const juce::ValueTree& track, int baseId) const
+{
+    juce::PopupMenu m;
+    const int n = tracksForEdit (track).size();
+    m.addItem (baseId, "Save this track as a preset...");
+    const auto files = trackPresetFolder().findChildFiles (juce::File::findFiles, false, "*.rvntrack");
+    if (! files.isEmpty()) m.addSeparator();
+    for (int i = 0; i < files.size() && i < 150; ++i)
+        m.addItem (baseId + 10 + i, (n > 1 ? "Load onto the " + juce::String (n) + " selected:  " : "Load:  ") + files[i].getFileNameWithoutExtension());
+    if (! files.isEmpty()) m.addSeparator();
+    m.addItem (baseId + 1, "Show the presets folder");
+    m.addItem (baseId + 2, "Delete a preset...", ! files.isEmpty());
+    menu.addSubMenu ("Track presets", m);
+}
+
+bool SessionController::handleTrackPresetMenu (int r, const juce::ValueTree& track, int baseId)
+{
+    if (r < baseId || r >= baseId + 200) return false;
+    if (r == baseId + 1) { trackPresetFolder().createDirectory(); trackPresetFolder().revealToUser(); return true; }
+    if (r == baseId)
+    {
+        auto* w = new juce::AlertWindow ("Save track preset", "Saves the plugins (with their settings), amp, fader, pan, drive and phase of this track, "
+                                                              "not its clips or routing.\nFolder: " + trackPresetFolder().getFullPathName(),
+                                         juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor ("name", track[ids::name].toString(), "Name");
+        w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        auto t = track;
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([t, w] (int res) {
+            if (res != 1) return;
+            const auto name = juce::File::createLegalFileName (w->getTextEditorContents ("name").trim());
+            if (name.isEmpty()) return;
+            if (! saveTrackPreset (t, trackPresetFolder().getChildFile (name + ".rvntrack")))
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("Could not save").withMessage ("Writing the preset file failed.").withButton ("OK"), nullptr);
+        }), true);
+        return true;
+    }
+    const auto files = trackPresetFolder().findChildFiles (juce::File::findFiles, false, "*.rvntrack");
+    if (r == baseId + 2)
+    {
+        juce::PopupMenu m;
+        for (int i = 0; i < files.size() && i < 150; ++i) m.addItem (1 + i, "Delete  " + files[i].getFileNameWithoutExtension());
+        m.showMenuAsync (juce::PopupMenu::Options(), [files] (int pick) { if (pick > 0 && pick <= files.size()) files[pick - 1].moveToTrash(); });
+        return true;
+    }
+    const int i = r - baseId - 10;
+    if (i < 0 || i >= files.size()) return true;
+    bool ok = true;
+    for (auto t : tracksForEdit (track)) ok = applyTrackPreset (t, files[i]) && ok;
+    if (! ok)
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("Track preset").withMessage ("That preset file could not be read.").withButton ("OK"), nullptr);
+    return true;
+}
+
 bool SessionController::handleGroupMenu (int r, const juce::ValueTree& track, int baseId)
 {
     if (r < baseId || r >= baseId + 60) return false;
@@ -841,7 +952,7 @@ void SessionController::setOutput (juce::ValueTree track, const juce::String& bu
     track.setProperty (ids::output, busId, &doc.undo());
 }
 
-void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component* target)
+void SessionController::addRoutingMenu (juce::PopupMenu& m, juce::ValueTree track, int baseId)
 {
     auto tracks = doc.tracks();
     // with several tracks selected (and this one among them) every choice applies to all of them
@@ -857,7 +968,7 @@ void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component*
     };
     const auto allSendTo = [&] (const juce::String& id) { for (auto& t : group) if (! sendsTo (t, id)) return false; return true; };
     juce::PopupMenu out, sends;
-    out.addItem (1, "Master", true, outputOf (track).isEmpty() || (! timeline::isHardwareRoute (outputOf (track)) && ! timeline::findTrack (tracks, outputOf (track)).isValid()));
+    out.addItem (baseId + 1, "Master", true, outputOf (track).isEmpty() || (! timeline::isHardwareRoute (outputOf (track)) && ! timeline::findTrack (tracks, outputOf (track)).isValid()));
     int i = 0;
     juce::Array<juce::ValueTree> targets;
     for (auto t : tracks)
@@ -869,8 +980,8 @@ void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component*
             bool ok = true;
             for (auto& g : group) ok = ok && canRouteTo (tracks, g, t, instr);
             if (! instr)
-                out.addItem (100 + i, t[ids::name].toString() + (kindOf (t) == TrackKind::fx ? "  (FX)" : ""), ok, outputOf (track) == t[ids::id].toString());
-            sends.addItem (300 + i, "Send to " + t[ids::name].toString() + (instr ? "  (instrument input)" : ""), ok && ! allSendTo (t[ids::id].toString()));
+                out.addItem (baseId + 100 + i, t[ids::name].toString() + (kindOf (t) == TrackKind::fx ? "  (FX)" : ""), ok, outputOf (track) == t[ids::id].toString());
+            sends.addItem (baseId + 300 + i, "Send to " + t[ids::name].toString() + (instr ? "  (instrument input)" : ""), ok && ! allSendTo (t[ids::id].toString()));
             ++i;
         }
     }
@@ -883,8 +994,8 @@ void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component*
         for (int k = 0; k < hw.size(); ++k)
         {
             const auto id = timeline::hardwareRoute (hw[k].first);
-            out.addItem (700 + k, hw[k].second, true, outputOf (track) == id);
-            sends.addItem (800 + k, "Send to " + hw[k].second, ! allSendTo (id));
+            out.addItem (baseId + 700 + k, hw[k].second, true, outputOf (track) == id);
+            sends.addItem (baseId + 800 + k, "Send to " + hw[k].second, ! allSendTo (id));
         }
     }
     else
@@ -892,13 +1003,11 @@ void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component*
         out.addItem (-1, "(Interface outputs: the audio device has only 2 outputs switched on)", false);
     }
     out.addSeparator();
-    out.addItem (2, many ? "New bus for these " + juce::String (group.size()) + " tracks" : juce::String ("New bus for this track"));
+    out.addItem (baseId + 2, many ? "New bus for these " + juce::String (group.size()) + " tracks" : juce::String ("New bus for this track"));
     sends.addSeparator();
-    sends.addItem (3, many ? "New FX track with a send from these " + juce::String (group.size()) + " tracks" : juce::String ("New FX track with a send from this track"));
-    juce::PopupMenu m;
-    m.addSectionHeader (many ? juce::String (group.size()) + " selected tracks" : track[ids::name].toString() + "  ->  " + outputName (track));
+    sends.addItem (baseId + 3, many ? "New FX track with a send from these " + juce::String (group.size()) + " tracks" : juce::String ("New FX track with a send from this track"));
     m.addSubMenu ("Output", out);
-    m.addSubMenu ("Add send", sends);
+    m.addSubMenu ("Send to bus / FX", sends);
     int sendCount = 0;
     for (auto c : track) sendCount += c.hasType (ids::SEND) ? 1 : 0;
     if (sendCount > 0)
@@ -910,14 +1019,29 @@ void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component*
             {
                 const auto tid = c[ids::target].toString();
                 const auto dest = timeline::findTrack (tracks, tid);
-                m.addItem (500 + k++, "Send to " + (timeline::isHardwareRoute (tid) ? routeName (tid) : dest.isValid() ? dest[ids::name].toString() : juce::String ("(missing)"))
+                m.addItem (baseId + 500 + k++, "Send to " + (timeline::isHardwareRoute (tid) ? routeName (tid) : dest.isValid() ? dest[ids::name].toString() : juce::String ("(missing)"))
                                           + ":  " + juce::String ((double) c[ids::level], 1) + " dB" + ((bool) c[ids::pre] ? " pre" : "") + "...");
             }
     }
+}
+
+bool SessionController::handleRoutingMenu (int result, juce::ValueTree track, int baseId, juce::Component* target)
+{
+    if (result < baseId + 1 || result >= baseId + 900) return false;
+    const int r = result - baseId;
+    auto tracks = doc.tracks();
+    juce::Array<juce::ValueTree> group;
+    if (selectedTracks.size() > 1 && selectedTracks.contains (track))
+        for (auto& t : selectedTracks)
+            if (t.hasType (ids::TRACK) && ! isFolder (t)) group.add (t);
+    if (group.isEmpty()) group.add (track);
+    juce::Array<juce::ValueTree> targets;
+    for (auto t : tracks)
+        if (t.hasType (ids::TRACK) && ! isFolder (t) && ! group.contains (t) && (! isSourceTrack (t) || isInstrumentTrack (t)))
+            targets.add (t);
+    const auto hw = interfaceOutputPairs();
     juce::Component::SafePointer<juce::Component> safe (target);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withMousePosition(), [this, track, group, targets, safe, hw] (int r) {
-        if (r == 0) return;
-        auto tracks2 = doc.tracks();
+    {
         const auto outputAll = [this, group] (const juce::String& busId) {
             doc.undo().beginNewTransaction (group.size() > 1 ? "Tracks output" : "Track output");
             const auto bus = timeline::findTrack (doc.tracks(), busId);
@@ -936,8 +1060,8 @@ void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component*
                 if (! has) addSend (t, id, db, false, &doc.undo());
             }
         };
-        if (r >= 700 && r < 800 && r - 700 < hw.size()) { outputAll (timeline::hardwareRoute (hw[r - 700].first)); return; }
-        if (r >= 800 && r < 900 && r - 800 < hw.size()) { sendAll (timeline::hardwareRoute (hw[r - 800].first), 0.0); return; }
+        if (r >= 700 && r < 800 && r - 700 < hw.size()) { outputAll (timeline::hardwareRoute (hw[r - 700].first)); return true; }
+        if (r >= 800 && r < 900 && r - 800 < hw.size()) { sendAll (timeline::hardwareRoute (hw[r - 800].first), 0.0); return true; }
         if (r == 1) outputAll ({});
         else if (r >= 100 && r < 300) outputAll (targets[r - 100][ids::id].toString());
         else if (r >= 300 && r < 500) sendAll (targets[r - 300][ids::id].toString(), -6.0);
@@ -945,7 +1069,7 @@ void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component*
         {
             const auto kind = r == 2 ? TrackKind::bus : TrackKind::fx;
             auto bus = addTrack ({}, -1, kind);
-            if (! bus.isValid()) return;
+            if (! bus.isValid()) return true;
             for (auto t : group)
             {
                 if (kind == TrackKind::bus) t.setProperty (ids::output, bus[ids::id], &doc.undo());
@@ -959,6 +1083,19 @@ void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component*
             for (auto c : track)
                 if (c.hasType (ids::SEND) && k++ == r - 500) { showSendMenu (track, c, safe.getComponent()); break; }
         }
+    }
+    return true;
+}
+
+void SessionController::showRoutingMenu (juce::ValueTree track, juce::Component* target)
+{
+    juce::PopupMenu m;
+    const bool many = selectedTracks.size() > 1 && selectedTracks.contains (track);
+    m.addSectionHeader (many ? juce::String (selectedTracks.size()) + " selected tracks" : track[ids::name].toString() + "  ->  " + outputName (track));
+    addRoutingMenu (m, track, 0);
+    juce::Component::SafePointer<juce::Component> safe (target);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withMousePosition(), [this, track, safe] (int r) {
+        if (r != 0) handleRoutingMenu (r, track, 0, safe.getComponent());
     });
 }
 

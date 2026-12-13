@@ -840,12 +840,13 @@ void ChannelStrip::showMenu()
     juce::PopupMenu m;
     m.addItem (1, "Rename...");
     session.addGroupMenu (m, track, 700);
+    session.addTrackPresetMenu (m, track, 1100);
     m.addSeparator();
     if (! isAudioTrack (track)) {}
     else if (session.trackHasRig (track)) { m.addItem (10, "Open NAM amp..."); m.addItem (11, "Remove NAM amp"); }
     else m.addItem (10, "Add NAM amp...");
     m.addItem (12, "Add plugin...", session.plugins != nullptr && rig::numInserts (track) < rig::maxInserts);
-    m.addItem (13, "Output and sends...");
+    session.addRoutingMenu (m, track, 2000);
     if (isAudioTrack (track)) m.addItem (18, "Stereo track (records an input pair)", true, (bool) track[ids::inputStereo]);
     if (isInstrumentTrack (track))
     {
@@ -862,11 +863,10 @@ void ChannelStrip::showMenu()
         if (safe == nullptr || r == 0) return;
         auto t = safe->track;
         auto& sc = safe->session;
-        if (sc.handleGroupMenu (r, t, 700)) return;
+        if (sc.handleGroupMenu (r, t, 700) || sc.handleTrackPresetMenu (r, t, 1100) || sc.handleRoutingMenu (r, t, 2000, safe.getComponent())) return;
         if (r == 1) safe->nameLabel.showEditor();
         else if (r == 10) sc.addTrackRig (t);
         else if (r == 12) sc.showAddInsertMenu (t, safe.getComponent());
-        else if (r == 13) sc.showRoutingMenu (t, safe.getComponent());
         else if (r == 14) sc.showInstrumentMenu (t, safe.getComponent());
         else if (r == 15) sc.openInstrument (t);
         else if (r == 18) sc.setTrackStereo (t, ! (bool) t[ids::inputStereo]);
@@ -985,7 +985,7 @@ void ChannelStrip::resized()
     // plugins take the room left above the sends and the fader (which starts where the mixer's divider is); they scroll if
     // they do not fit
     // the plugin area is always the same height, so adding plugins never changes the fader (more plugins scroll)
-    const int insRows = showInserts ? InsertList::visibleRows : 0, insContent = juce::jmax (insRows, insertList.rowsWanted()) * InsertList::rowHeight;
+    const int insRows = shownInsertRows(), insContent = juce::jmax (insRows, insertList.rowsWanted()) * InsertList::rowHeight;
     const int routesH = routeList.rowsWanted() * RouteList::rowHeight;
     const int roomBottom = juce::jmax (r.getY(), (alignTop > 0 ? alignTop : getHeight()) - 6 - routesH - (insRows > 0 ? 6 : 0));
     const int insH = juce::jmin (insRows * InsertList::rowHeight, roomBottom - r.getY());
@@ -1045,9 +1045,15 @@ void MixerPage::RackDivider::paint (juce::Graphics& g)
             g.fillEllipse ((float) st->getBounds().getCentreX() + (float) k * 6.0f, r.getCentreY() - 1.0f, 2.0f, 2.0f);
 }
 
+int ChannelStrip::shownInsertRows() const
+{
+    // as tall as the plugin list (+ Plugin row included): it grows with every plugin added, and scrolls past maxRows
+    return showInserts ? juce::jlimit (1, InsertList::maxRows, insertList.rowsWanted()) : 0;
+}
+
 int ChannelStrip::wantedFaderTop() const
 {
-    const int ins = showInserts ? InsertList::visibleRows : 0, routes = routeList.rowsWanted();
+    const int ins = shownInsertRows(), routes = routeList.rowsWanted();
     return 44 + (showDrive ? driveHeight : 0) + 40 + 6 + 24 + (isInstrumentTrack (track) ? 30 : 6) + ins * InsertList::rowHeight + (ins > 0 ? 6 : 0)
            + routes * RouteList::rowHeight + 6;
 }
@@ -1148,7 +1154,10 @@ void MiniMixer::resized()
     const int h = juce::jmax (120, view.getMaximumVisibleHeight());
     const int sw = 104;
     int x = 0;
-    for (auto* s : strips) { s->setBounds (x, 0, sw, h); x += sw; }
+    int faderTop = 0;
+    for (auto* s : strips) faderTop = juce::jmax (faderTop, s->wantedFaderTop());
+    lastAutoTop = faderTop;
+    for (auto* s : strips) { s->alignTop = faderTop; s->setBounds (x, 0, sw, h); s->resized(); x += sw; }
     holder.setSize (juce::jmax (x, view.getWidth()), h);
 
     auto s = mainArea.withTrimmedTop (28).reduced (8, 4).withTrimmedBottom (6);
@@ -1178,6 +1187,11 @@ void MiniMixer::timerCallback()
     {
         const double db = settings.getDoubleValue ("mainOutDb", 0.0);
         if (std::abs (db - mainFader.getValue()) > 0.01) mainFader.setValue (db, juce::dontSendNotification);
+    }
+    {
+        int top = 0;
+        for (auto* st : strips) top = juce::jmax (top, st->wantedFaderTop());
+        if (top != lastAutoTop) resized();   // a strip gained or lost a plugin / send row
     }
     if (mainInserts->rowsWanted() != lastMainRows) { lastMainRows = mainInserts->rowsWanted(); resized(); }
     mainInserts->repaint();

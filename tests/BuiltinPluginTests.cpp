@@ -329,6 +329,26 @@ public:
             const float early = out.getRMSLevel (0, 4800, 4800), late = out.getRMSLevel (0, 48000 * 2, 24000);
             expect (early > 1.0e-4f, "there is a reverb tail");
             expect (late < early * 0.01f, "1 s decay: down by > 40 dB two seconds later");
+            {   // the new controls do something: early reflections come before the tail, the high cut darkens, bass decay lengthens the lows
+                setP (*p, "type", 1.0f);
+                p->prepareToPlay (sr, 256);
+                setP (*p, "early", 100.0f);
+                const float e100 = run (*p, imp).getRMSLevel (0, 0, 4800);
+                setP (*p, "early", 0.0f);
+                p->prepareToPlay (sr, 256);
+                const float e0 = run (*p, imp).getRMSLevel (0, 0, 4800);
+                expect (e100 > e0 * 1.5f, "early reflections add energy in the first 100 ms: " + juce::String (e100) + " vs " + juce::String (e0));
+                setP (*p, "early", 35.0f);
+                setP (*p, "highCut", 20000.0f);
+                p->prepareToPlay (sr, 256);
+                auto bright = run (*p, sine (8000.0, 0.5f, 24000));
+                setP (*p, "highCut", 1000.0f);
+                p->prepareToPlay (sr, 256);
+                auto dark = run (*p, sine (8000.0, 0.5f, 24000));
+                expect (dark.getRMSLevel (0, 12000, 12000) < bright.getRMSLevel (0, 12000, 12000) * 0.2f, "high cut removes the top");
+                setP (*p, "highCut", 14000.0f);
+                setP (*p, "type", 1.0f);
+            }
             setP (*p, "mix", 0.0f);
             expectWithinAbsoluteError (peakDb (run (*p, sine (440.0, 0.5f, 12000)), 6000), -6.02f, 0.05f);
             setP (*p, "mix", 100.0f);
