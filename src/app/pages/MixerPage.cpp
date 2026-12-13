@@ -141,6 +141,7 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     track.addListener (this);
     addMouseListener (&selectOnTouch, true);
     addAndMakeVisible (modifierSelect);
+    for (auto* b : { &mute, &solo, &arm, &phase }) b->addMouseListener (&dragForward, false);
     refresh();
 }
 
@@ -768,7 +769,18 @@ void ChannelStrip::mouseDown (const juce::MouseEvent& e)
         return;
     }
     session.markMixerSelect();
-    session.clickTrack (track, e.mods); // click the strip (name area / background) to select; Shift/Ctrl extend
+    // a plain click on one of several selected strips keeps them all so they can be dragged as a block;
+    // without a drag, the release narrows the selection to this strip
+    pendingCollapse = ! e.mods.isShiftDown() && ! e.mods.isCommandDown() && ! e.mods.isCtrlDown()
+                      && session.selectedTracks.size() > 1 && session.isTrackSelected (track);
+    if (! pendingCollapse) session.clickTrack (track, e.mods); // click the strip (name area / background) to select; Shift/Ctrl extend
+}
+
+void ChannelStrip::mouseUp (const juce::MouseEvent&)
+{
+    if (pendingCollapse && ! trackDragging) session.clickTrack (track, {});
+    pendingCollapse = false;
+    trackDragging = false;
 }
 
 void ChannelStrip::mouseDrag (const juce::MouseEvent& e)

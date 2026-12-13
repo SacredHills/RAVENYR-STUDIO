@@ -124,6 +124,14 @@ private:
     void applyGroupDelta (const juce::Identifier& id, double delta, double lo, double hi);
     float meterLevel = -100.0f;
     bool updating = false, draggingTrack = false, resizingTrack = false, pendingCollapse = false;
+    /** Dragging from a button or list moves the track like dragging the header (they have nothing to drag themselves). */
+    struct DragForward : juce::MouseListener
+    {
+        explicit DragForward (TrackHeader& o) : owner (o) {}
+        void mouseDrag (const juce::MouseEvent& e) override { if (! owner.resizingTrack) owner.mouseDrag (e.getEventRelativeTo (&owner)); }
+        void mouseUp (const juce::MouseEvent& e) override { owner.mouseUp (e.getEventRelativeTo (&owner)); }
+        TrackHeader& owner;
+    } dragForward { *this };
     int resizeStartH = 0;
     bool onBottomEdge (int y) const { return y >= getHeight() - 5; }
     void mouseMove (const juce::MouseEvent&) override;

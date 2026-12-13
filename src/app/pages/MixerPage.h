@@ -135,7 +135,7 @@ public:
     void itemDragMove (const SourceDetails& d) override;
     void itemDragExit (const SourceDetails&) override { if (dropSide != 0) { dropSide = 0; repaint(); } }
     void mouseDrag (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent&) override { trackDragging = false; }
+    void mouseUp (const juce::MouseEvent&) override;
     ChannelStrip (ProjectDocument&, EngineHost&, SessionController&, juce::ValueTree track, int slot);
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
@@ -207,6 +207,15 @@ private:
     RouteList routeList { session, doc, track };
     void showMenu();
     bool trackDragging = false;
+    bool pendingCollapse = false;   // a plain click on one of several selected strips keeps them all, so they can be dragged together
+    /** Dragging from a button moves the track (a button has nothing to drag), like dragging the strip's background. */
+    struct DragForward : juce::MouseListener
+    {
+        explicit DragForward (ChannelStrip& o) : owner (o) {}
+        void mouseDrag (const juce::MouseEvent& e) override { owner.mouseDrag (e.getEventRelativeTo (&owner)); }
+        void mouseUp (const juce::MouseEvent& e) override { owner.mouseUp (e.getEventRelativeTo (&owner)); }
+        ChannelStrip& owner;
+    } dragForward { *this };
     float level = -100.0f, hold = -100.0f, levelL = -100.0f, holdL = -100.0f, levelR = -100.0f, holdR = -100.0f;
     int holdTicksL = 0, holdTicksR = 0;
     bool stereoMeter() const;

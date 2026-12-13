@@ -190,6 +190,8 @@ TrackHeader::TrackHeader (ArrangeView& v, juce::ValueTree t, int i) : track (t),
     };
     name.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (name);
+    for (auto* c : std::initializer_list<juce::Component*> { &solo, &mute, &mon, &arm, &route, &laneButton, &channels, &input })
+        c->addMouseListener (&dragForward, false);
 
     styleToggle (arm, palette::bad, "Arm for recording");
     styleToggle (mute, palette::accent, "Mute");

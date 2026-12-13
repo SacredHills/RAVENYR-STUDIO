@@ -81,7 +81,16 @@ endif()
 if(MSVC)
     target_compile_options(ff_nam PRIVATE /W0 /bigobj /O2)
 else()
-    target_compile_options(ff_nam PRIVATE -w -O2)
+    target_compile_options(ff_nam PRIVATE -w -O3)
+endif()
+# The amp models are matrix maths (Eigen): AVX2 + FMA make them noticeably cheaper (~15 % measured on the standard WaveNet,
+# more with MSVC's default SSE2 code). Every x86-64 CPU since 2013 has them.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64)$" AND NOT CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
+    if(MSVC)
+        target_compile_options(ff_nam PRIVATE /arch:AVX2)
+    else()
+        target_compile_options(ff_nam PRIVATE -mavx2 -mfma)
+    endif()
 endif()
 set_target_properties(ff_nam PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
