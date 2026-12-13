@@ -162,18 +162,16 @@ public:
     int autoInsertRows() const { return showInserts ? juce::jlimit (0, InsertList::maxRows, insertList.rowsWanted()) : 0; }
     static constexpr int maxSendRows = 2;   // the sends' own scrolling list under the plugins is at most this tall
     int ownSendRows() const { return juce::jmin (8, sendList.rowsWanted()); }
-    static inline int manualSendRows = -1;   // set by dragging the bar under the sends; -1: up to maxSendRows
     /** Every strip reserves the room of the strip with the most sends, so the bars, outputs and faders line up. */
     static inline int tallestSends = 0;
-    int shownSendRows() const { return tallestSends <= 0 ? 0 : (manualSendRows > 0 ? juce::jmin (manualSendRows, tallestSends) : juce::jmin (maxSendRows, tallestSends)); }
-    int sendGripHeight() const { return showInserts && tallestSends > 0 ? gripThickness : 0; }
+    int shownSendRows() const { return 0; }   // the editor mixer has the FX button's window instead
     static constexpr int gripThickness = 4;   // the resize bars are as skinny as they can be and still be grabbed
     static inline int tallestList = 0;
     /** Where the fader would start with an empty plugin list. */
     int minFaderTop() const { return wantedFaderTop() - shownInsertRows() * InsertList::rowHeight - (shownInsertRows() > 0 ? 2 : 0); }
     int insertGripHeight() const { return showInserts ? gripThickness : 0; }
     /** The pop-up mixer shows the plugin list on the strip (the mixer page has the rack for that). */
-    void setShowInserts (bool b) { showInserts = b; insertList.showAddRow = ! b; if (b) addAndMakeVisible (insertView); else removeChildComponent (&insertView); resized(); }
+    void setShowInserts (bool b) { showInserts = b; sendView.setVisible (false); insertList.showAddRow = ! b; if (b) addAndMakeVisible (insertView); else removeChildComponent (&insertView); resized(); }
     /** The Mixer page's strips have a Drive (saturation) knob with a meter above it; the pop-up mixer does not. */
     void setShowDrive (bool b) { showDrive = b; drive.setVisible (b); vuMode.setVisible (b); resized(); }
     static constexpr int driveHeight = 62;   // the VU meter (48) and the knobs' labels (14); the knobs follow
@@ -225,16 +223,16 @@ private:
     float vuTrackLevel = -60.0f;
     void showDriveMenu();
     juce::TextButton mute { "M" }, solo { "S" }, arm { "R" };
-    juce::TextButton phase { juce::String (juce::CharPointer_UTF8 ("\xc3\x98")) };   // polarity (phase) invert
     ContextButton ampButton { "NAM AMP" };   // instrument tracks: the instrument (right-click: change / remove)
     MonitorButton mon;
     PowerButton ampPower;
     juce::Label nameLabel;
+    juce::TextButton fxButton { "FX" };   // editor mixer: opens the window with this track's send levels
     juce::TextButton addPluginButton { "+" }, presetButton { juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe")) };   // where the name used to be: add a plugin, track presets
     /** The bar above the fader: drag it to give the plugin list more or less room (all strips follow), double-click for automatic. */
     struct InsertGrip : juce::Component, juce::SettableTooltipClient
     {
-        InsertGrip (ChannelStrip& o, bool forSends) : owner (o), sends (forSends) { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); setTooltip (forSends ? "Drag to resize the sends list (double-click: automatic)" : "Drag to resize the plugin list (double-click: automatic)"); }
+        explicit InsertGrip (ChannelStrip& o) : owner (o) { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); setTooltip ("Drag to resize the plugin list (double-click: automatic)"); }
         void paint (juce::Graphics& g) override;
         void mouseDown (const juce::MouseEvent& e) override;
         void mouseDrag (const juce::MouseEvent& e) override;
@@ -242,9 +240,8 @@ private:
         void mouseEnter (const juce::MouseEvent&) override { repaint(); }
         void mouseExit (const juce::MouseEvent&) override { repaint(); }
         ChannelStrip& owner;
-        bool sends;
         int startRows = 1, startY = 0;
-    } insertGrip { *this, false }, sendGrip { *this, true };   // above the sends (the plugin list's edge) and under them
+    } insertGrip { *this };   // the plugin list's edge, above the sends
     InsertList insertList { session, track };
     juce::Viewport insertView;   // the plugin list scrolls when there are more plugins than room
     RouteList routeList { session, doc, track };

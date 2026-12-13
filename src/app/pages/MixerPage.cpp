@@ -22,6 +22,252 @@ static void setupFader (juce::Slider& f)
 
 // ------------------------------------------------------------------ strip
 
+namespace
+{
+/** The FX button's channel settings window (like Cubase's): fader, pan, drive, polarity, mute / solo, the inserts, the sends with their
+    levels, and the output of one track. It follows the project, so it can stay open while you mix. */
+class ChannelPanel final : public juce::Component, private juce::Timer
+{
+public:
+    ChannelPanel (SessionController& s, ProjectDocument& d, juce::ValueTree t) : session (s), doc (d), track (t)
+    {
+        setupSlider (volume, -60.0, 6.0, 0.1, " dB", 0.0);
+        setupSlider (pan, -1.0, 1.0, 0.01, "", 0.0);
+        setupSlider (drive, 0.0, 1.0, 0.01, "", 0.0);
+        pan.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 20);
+        volume.onDragStart = [this] { doc.undo().beginNewTransaction ("Track volume"); dragging = true; session.setMixDragging (true); };
+        volume.onValueChange = [this] { if (! updating) { track.setProperty (ids::gainDb, volume.getValue(), &doc.undo()); session.pushLiveMix (track); } };
+        volume.onDragEnd = [this] { dragging = false; session.setMixDragging (false); };
+        pan.onDragStart = [this] { doc.undo().beginNewTransaction ("Track pan"); dragging = true; session.setMixDragging (true); };
+        pan.onValueChange = [this] { if (! updating) { track.setProperty (ids::pan, pan.getValue(), &doc.undo()); session.pushLiveMix (track); } };
+        pan.onDragEnd = [this] { dragging = false; session.setMixDragging (false); };
+        drive.onDragStart = [this] { doc.undo().beginNewTransaction ("Track drive"); dragging = true; session.setDriveDragging (true); };
+        drive.onValueChange = [this] { if (! updating) { track.setProperty (ids::drive, drive.getValue(), &doc.undo()); } };
+        drive.onDragEnd = [this] { dragging = false; session.setDriveDragging (false); };
+        for (auto* c : { &volume, &pan, &drive }) addAndMakeVisible (*c);
+        for (auto* b : { &phase, &mute, &solo }) { b->setClickingTogglesState (false); addAndMakeVisible (*b); }
+        phase.onClick = [this] { doc.undo().beginNewTransaction ("Phase"); track.setProperty (ids::phase, ! (bool) track[ids::phase], &doc.undo()); };
+        mute.onClick = [this] { session.setOnTracks (track, ids::mute, ! (bool) track[ids::mute], true, "Mute"); };
+        solo.onClick = [this] { session.setOnTracks (track, ids::solo, ! (bool) track[ids::solo], true, "Solo"); };
+        addButton.onClick = [this] { session.showRoutingMenu (track, &addButton); };
+        outputButton.onClick = [this] { session.showRoutingMenu (track, &outputButton); };
+        addAndMakeVisible (addButton);
+        addAndMakeVisible (outputButton);
+        setSize (380, 400);
+        refresh (true);
+        startTimerHz (5);
+    }
+    ~ChannelPanel() override { if (dragging) { session.setMixDragging (false); session.setSendDragging (false); session.setDriveDragging (false); } }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (palette::bg);
+        g.setColour (palette::text);
+        g.setFont (uiFont (14.0f, true));
+        g.drawText (track[ids::name].toString(), 12, 6, getWidth() - 24, 22, juce::Justification::centredLeft, true);
+        g.setFont (uiFont (10.5f, true));
+        for (auto& sec : sectionLabels)
+        {
+            g.setColour (palette::textDim);
+            g.drawText (sec.text, 12, sec.y, getWidth() - 24, 16, juce::Justification::centredLeft);
+            g.setColour (palette::outline);
+            g.drawHorizontalLine (sec.y + 16, 12.0f, (float) getWidth() - 12.0f);
+        }
+        g.setFont (uiFont (11.5f));
+        g.setColour (palette::text);
+        for (auto& l : rowLabels) g.drawText (l.text, 12, l.y, 52, 24, juce::Justification::centredLeft);
+        if (nSends == 0) { g.setColour (palette::textDim); g.drawText ("No sends yet.", 12, noSendsY, 200, 22, juce::Justification::centredLeft); }
+        if (nInserts == 0) { g.setColour (palette::textDim); g.drawText ("No plugins.", 12, noInsertsY, 200, 22, juce::Justification::centredLeft); }
+    }
+    void resized() override { layout(); }
+private:
+    struct Text { juce::String text; int y; };
+    static void setupSlider (juce::Slider& sl, double lo, double hi, double step, const juce::String& suffix, double reset)
+    {
+        sl.setSliderStyle (juce::Slider::LinearHorizontal);
+        sl.setTextBoxStyle (juce::Slider::TextBoxRight, false, 60, 20);
+        sl.setRange (lo, hi, step);
+        sl.setDoubleClickReturnValue (true, reset);
+        sl.setTextValueSuffix (suffix);
+    }
+    /** One insert (lamp + name; click opens the plugin) and one send (name, level, pre-fader, remove). */
+    struct InsertRow : juce::Component
+    {
+        InsertRow (ChannelPanel& o, int slot) : owner (o), index (slot)
+        {
+            open.setButtonText (rig::insertNode (owner.track, slot)[rig::ids::name].toString());
+            open.onClick = [this] { owner.session.openInsert (owner.track, index); };
+            lamp.onClick = [this] { owner.session.toggleInsertBypass (owner.track, index); };
+            lamp.setToggleState (! (bool) rig::insertNode (owner.track, slot)[rig::ids::bypass], juce::dontSendNotification);
+            addAndMakeVisible (open);
+            addAndMakeVisible (lamp);
+        }
+        void resized() override { auto r = getLocalBounds(); lamp.setBounds (r.removeFromRight (40).reduced (1)); open.setBounds (r.reduced (1)); }
+        ChannelPanel& owner;
+        int index;
+        juce::TextButton open, lamp { "on" };
+    };
+    struct SendRow : juce::Component
+    {
+        SendRow (ChannelPanel& o, juce::ValueTree s) : owner (o), send (s)
+        {
+            setupSlider (level, -60.0, 6.0, 0.1, " dB", -6.0);
+            level.setValue ((double) send[ids::level], juce::dontSendNotification);
+            level.onDragStart = [this] { owner.doc.undo().beginNewTransaction ("Send level"); owner.dragging = true; owner.session.setSendDragging (true); };
+            level.onValueChange = [this] {
+                send.setProperty (ids::level, level.getValue(), &owner.doc.undo());
+                owner.session.pushLiveSend (owner.track, send, level.getValue());
+            };
+            level.onDragEnd = [this] { owner.dragging = false; owner.session.setSendDragging (false); };
+            addAndMakeVisible (level);
+            pre.setClickingTogglesState (true);
+            pre.setToggleState ((bool) send[ids::pre], juce::dontSendNotification);
+            pre.setTooltip ("Pre-fader: the send ignores this track's fader");
+            pre.onClick = [this] { owner.doc.undo().beginNewTransaction ("Send pre/post"); send.setProperty (ids::pre, pre.getToggleState(), &owner.doc.undo()); };
+            addAndMakeVisible (pre);
+            remove.setTooltip ("Remove this send");
+            remove.onClick = [this] {
+                auto* panel = &owner;
+                auto t = owner.track; auto sd = send;
+                owner.doc.undo().beginNewTransaction ("Remove send");
+                juce::MessageManager::callAsync ([panel = juce::Component::SafePointer<ChannelPanel> (panel), t, sd]() mutable { auto tr = t; tr.removeChild (sd, &panel->doc.undo()); panel->rebuild(); });
+            };
+            addAndMakeVisible (remove);
+            const auto id = send[ids::target].toString();
+            const auto dest = findTrack (owner.doc.tracks(), id);
+            name = timeline::isHardwareRoute (id) ? owner.session.routeName (id) : dest.isValid() ? dest[ids::name].toString() : juce::String ("?");
+        }
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (palette::text);
+            g.setFont (uiFont (11.5f, true));
+            g.drawText (name, 0, 0, 78, getHeight(), juce::Justification::centredLeft, true);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            r.removeFromLeft (80);
+            remove.setBounds (r.removeFromRight (22).reduced (1));
+            pre.setBounds (r.removeFromRight (26).reduced (1));
+            level.setBounds (r);
+        }
+        ChannelPanel& owner;
+        juce::ValueTree send;
+        juce::String name;
+        juce::Slider level;
+        juce::TextButton pre { "P" }, remove { "x" };
+    };
+    void refresh (bool force)
+    {
+        if (dragging) return;
+        const juce::ScopedValueSetter<bool> u (updating, true);
+        volume.setValue (juce::jmax (-60.0, (double) track[ids::gainDb]), juce::dontSendNotification);
+        pan.setValue ((double) track[ids::pan], juce::dontSendNotification);
+        drive.setValue ((double) track[ids::drive], juce::dontSendNotification);
+        phase.setToggleState ((bool) track[ids::phase], juce::dontSendNotification);
+        mute.setToggleState ((bool) track[ids::mute], juce::dontSendNotification);
+        solo.setToggleState ((bool) track[ids::solo], juce::dontSendNotification);
+        outputButton.setButtonText ("Output:  " + session.outputName (track));
+        int ni = rig::numInserts (track), ns = 0;
+        for (auto c : track) ns += c.hasType (ids::SEND) ? 1 : 0;
+        if (force || ni != nInserts || ns != nSends) rebuild();
+    }
+    void timerCallback() override
+    {
+        if (! track.getParent().isValid())   // the track was deleted or the project closed: the window goes too
+        {
+            stopTimer();
+            if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
+                juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<juce::DocumentWindow> (w)] { delete sp.getComponent(); });
+            return;
+        }
+        refresh (false);
+    }
+    void rebuild()
+    {
+        inserts.clear();
+        sends.clear();
+        nInserts = rig::numInserts (track);
+        for (int i = 0; i < nInserts; ++i) addAndMakeVisible (inserts.add (new InsertRow (*this, i)));
+        nSends = 0;
+        for (auto c : track)
+            if (c.hasType (ids::SEND)) { addAndMakeVisible (sends.add (new SendRow (*this, c))); ++nSends; }
+        layout();
+        repaint();
+    }
+    void layout()
+    {
+        sectionLabels.clear();
+        rowLabels.clear();
+        int y = 34;
+        auto section = [&] (const juce::String& t) { sectionLabels.push_back ({ t, y }); y += 22; };
+        auto row = [&] (juce::Component& c, const juce::String& label) { rowLabels.push_back ({ label, y }); c.setBounds (64, y, getWidth() - 76, 24); y += 28; };
+        section ("CHANNEL");
+        row (volume, "Volume");
+        row (pan, "Pan");
+        row (drive, "Drive");
+        {
+            auto r = juce::Rectangle<int> (12, y, getWidth() - 24, 24);
+            const int w = r.getWidth() / 3;
+            phase.setBounds (r.removeFromLeft (w).reduced (2, 0));
+            mute.setBounds (r.removeFromLeft (w).reduced (2, 0));
+            solo.setBounds (r.reduced (2, 0));
+            y += 32;
+        }
+        section ("INSERTS");
+        noInsertsY = y;
+        if (nInserts == 0) y += 26;
+        for (auto* r : inserts) { r->setBounds (12, y, getWidth() - 24, 24); y += 26; }
+        y += 6;
+        section ("SENDS");
+        noSendsY = y;
+        if (nSends == 0) y += 26;
+        for (auto* r : sends) { r->setBounds (12, y, getWidth() - 24, 28); y += 28; }
+        addButton.setBounds (12, y + 2, 170, 24);
+        y += 36;
+        section ("OUTPUT");
+        outputButton.setBounds (12, y, getWidth() - 24, 24);
+        y += 34;
+        if (getHeight() != y) setSize (getWidth(), y);
+    }
+    SessionController& session;
+    ProjectDocument& doc;
+    juce::ValueTree track;
+    juce::Slider volume, pan, drive;
+    juce::TextButton phase { juce::String (juce::CharPointer_UTF8 ("\xc3\x98 Phase")) }, mute { "Mute" }, solo { "Solo" };
+    juce::TextButton addButton { "Add send..." }, outputButton;
+    juce::OwnedArray<InsertRow> inserts;
+    juce::OwnedArray<SendRow> sends;
+    std::vector<Text> sectionLabels, rowLabels;
+    int nInserts = -1, nSends = -1, noSendsY = 0, noInsertsY = 0;
+    bool dragging = false, updating = false;
+};
+
+/** The floating window around a ChannelPanel: one per track, brought to the front if it is already open. */
+class ChannelWindow final : public juce::DocumentWindow
+{
+public:
+    static void show (SessionController& s, ProjectDocument& d, juce::ValueTree t)
+    {
+        static std::map<juce::String, juce::Component::SafePointer<ChannelWindow>> open;
+        auto& slot = open[t[ids::id].toString()];
+        if (slot != nullptr) { slot->toFront (true); return; }
+        slot = new ChannelWindow (s, d, t);
+    }
+private:
+    ChannelWindow (SessionController& s, ProjectDocument& d, juce::ValueTree t)
+        : juce::DocumentWindow ("Channel settings  -  " + t[ids::name].toString(), palette::panel, juce::DocumentWindow::closeButton)
+    {
+        setUsingNativeTitleBar (true);
+        setContentOwned (new ChannelPanel (s, d, t), true);
+        setResizable (false, false);
+        setAlwaysOnTop (true);
+        centreAroundComponent (nullptr, getWidth(), getHeight());
+        setVisible (true);
+    }
+    void closeButtonPressed() override { delete this; }
+};
+}
+
 ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController& sc, juce::ValueTree t, int s)
     : doc (d), host (h), session (sc), track (t), slot (s)
 {
@@ -87,11 +333,6 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     setup (mute, palette::accent, ids::mute);
     setup (solo, palette::warn, ids::solo);
     setup (arm, palette::bad, ids::armed);
-    phase.setColour (juce::TextButton::buttonOnColourId, palette::warn);
-    phase.setWantsKeyboardFocus (false);
-    phase.setTooltip ("Phase: flips the polarity of this track (selected tracks follow)");
-    phase.onClick = [this] { session.setOnTracks (track, ids::phase, ! (bool) track[ids::phase], true, "Track phase"); };
-    addAndMakeVisible (phase);
     mon.onClick = [this] { session.setOnTracks (track, ids::monitor, ! (bool) track[ids::monitor], false); };
     addAndMakeVisible (mon);
 
@@ -144,8 +385,15 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     addPluginButton.onClick = [this] { session.showAddInsertMenu (track, &addPluginButton); };
     addChildComponent (addPluginButton);
     addChildComponent (presetButton);   // the pop-up mixer's strips; the Mixer page has a + Preset row in its racks
+    fxButton.setColour (juce::TextButton::buttonOnColourId, palette::good);   // green while the track has a send
+    fxButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    fxButton.setWantsKeyboardFocus (false);
+    fxButton.setTooltip ("Channel settings: volume, pan, phase, inserts, sends and output of this track");
+    fxButton.onClick = [this] {
+        ChannelWindow::show (session, doc, track);
+    };
+    addAndMakeVisible (fxButton);
     addAndMakeVisible (insertGrip);
-    addAndMakeVisible (sendGrip);
     routeList.setTooltip ("Sends (drag a send up / down for its level, click for options) and where this track plays into "
                           "(click to route it to a bus, or add sends)");
     addAndMakeVisible (routeList);
@@ -171,7 +419,7 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     track.addListener (this);
     addMouseListener (&selectOnTouch, true);
     addAndMakeVisible (modifierSelect);
-    for (auto* b : { &mute, &solo, &arm, &phase, &presetButton, &addPluginButton }) b->addMouseListener (&dragForward, false);
+    for (auto* b : { &mute, &solo, &arm, &presetButton, &addPluginButton, &fxButton }) b->addMouseListener (&dragForward, false);
     refresh();
 }
 
@@ -739,7 +987,11 @@ void ChannelStrip::refresh()
     drive.setValue ((double) track[ids::drive], juce::dontSendNotification);
     vuMode.setButtonText ((bool) track[ids::vuTrack] ? "TRK" : "DRV");
     mute.setToggleState ((bool) track[ids::mute], juce::dontSendNotification);
-    phase.setToggleState ((bool) track[ids::phase], juce::dontSendNotification);
+    {
+        bool hasSends = false;
+        for (auto c : track) hasSends = hasSends || c.hasType (ids::SEND);
+        fxButton.setToggleState (hasSends, juce::dontSendNotification);   // lit while the track sends somewhere
+    }
     solo.setToggleState ((bool) track[ids::solo], juce::dontSendNotification);
     arm.setToggleState ((bool) track[ids::armed], juce::dontSendNotification);
     ampButton.setToggleState (session.trackHasRig (track), juce::dontSendNotification);
@@ -1048,12 +1300,12 @@ void ChannelStrip::resized()
     const int routesH = routeList.rowsWanted() * RouteList::rowHeight;
     const int gripH = insertGripHeight();
     // the plugin list at the top, then the bar to resize it, then the output / sends right above the fader
-    const int sendRows = shownSendRows(), sendsH = sendRows * RouteList::rowHeight, sendsGap = showInserts ? 0 : (sendsH > 0 ? 4 : 0), grip2H = sendGripHeight();
-    const int naturalFaderTop = r.getY() + insRows * InsertList::rowHeight + (insRows > 0 ? 2 : 0) + gripH + sendsH + sendsGap + grip2H + routesH + 6;
+    const int sendRows = shownSendRows(), sendsH = sendRows * RouteList::rowHeight, sendsGap = showInserts ? 0 : (sendsH > 0 ? 4 : 0);
+    const int naturalFaderTop = r.getY() + insRows * InsertList::rowHeight + (insRows > 0 ? 2 : 0) + gripH + sendsH + sendsGap + routesH + 6;
     // a strip that would be taller than the shared fader line (the list was dragged too far down) gives the room back: the fader keeps its length
     const int faderY = showInserts && alignTop > 0 ? alignTop : juce::jmax (naturalFaderTop, alignTop);
     const int routesY = showInserts ? faderY - 6 - routesH : -1;
-    const int grip2Y = routesY - grip2H, sendsY = grip2Y - sendsH, gripY = sendsY - gripH;
+    const int sendsY = routesY - sendsH, gripY = sendsY - gripH;
     const int insBottom = showInserts ? gripY - (insRows > 0 ? 2 : 0) : (alignTop > 0 ? alignTop : getHeight()) - 6 - routesH - (insRows > 0 ? 6 : 0);
     const int insH = juce::jmin (insRows * InsertList::rowHeight, juce::jmax (r.getY(), insBottom) - r.getY());
     insertView.setBounds (r.removeFromTop (juce::jmax (0, insH)));
@@ -1067,7 +1319,6 @@ void ChannelStrip::resized()
     {
         routeList.setBounds (r.withY (routesY).withHeight (routesH));
         insertGrip.setBounds (getLocalBounds().withY (gripY).withHeight (gripH));
-        sendGrip.setBounds (getLocalBounds().withY (grip2Y).withHeight (grip2H));
         sendView.setBounds (insertView.getX(), sendsY, getLocalBounds().reduced (8, 0).getWidth(), sendsH);
         layoutSends();   // edge to edge: strips side by side make one bar
         r.setTop (juce::jmax (r.getY(), routesY + routesH + 6));
@@ -1080,7 +1331,6 @@ void ChannelStrip::resized()
         routeList.setBounds (r.removeFromTop (routesH));
         r.removeFromTop (6);
         insertGrip.setBounds ({});
-        sendGrip.setBounds ({});
     }
     {   // + and the preset arrow side by side, centred over the strip
         auto top = getLocalBounds().withTrimmedTop (9).withHeight (22).withSizeKeepingCentre (64, 22);
@@ -1092,11 +1342,10 @@ void ChannelStrip::resized()
     r.setTop (juce::jmax (r.getY(), alignTop));   // every strip's fader starts at the same height
     fader.setBounds (r.withTrimmedRight (16));
     insertGrip.setVisible (showInserts);
-    sendGrip.setVisible (showInserts && grip2H > 0);
     presetButton.setVisible (showInserts);
     addPluginButton.setVisible (showInserts);
-    phase.setBounds (fader.getX(), fader.getBottom() - fader.getTextBoxHeight() - 30, 30, 20);   // beside the fader, at its bottom left
-    phase.toFront (false);
+    fxButton.setBounds (fader.getX(), fader.getBottom() - fader.getTextBoxHeight() - 30, 30, 20);   // beside the fader, at its bottom left
+    fxButton.toFront (false);
 }
 
 int MixerPage::autoFaderTop() const
@@ -1152,28 +1401,15 @@ void ChannelStrip::InsertGrip::paint (juce::Graphics& g)
 
 void ChannelStrip::InsertGrip::mouseDown (const juce::MouseEvent& e)
 {
-    if (sends) startRows = owner.shownSendRows();
-    else
-    {
-        // rows on screen now: this strip's own plus the empty room that lines its fader up with the tallest strip
-        const int gap = juce::jmax (0, owner.alignTop - owner.wantedFaderTop());
-        startRows = owner.shownInsertRows() + gap / InsertList::rowHeight;
-    }
+    // rows on screen now: this strip's own plus the empty room that lines its fader up with the tallest strip
+    const int gap = juce::jmax (0, owner.alignTop - owner.wantedFaderTop());
+    startRows = owner.shownInsertRows() + gap / InsertList::rowHeight;
     startY = e.getScreenY();
 }
 
 void ChannelStrip::InsertGrip::mouseDrag (const juce::MouseEvent& e)
 {
     const int dRows = juce::roundToInt ((float) (e.getScreenY() - startY) / (float) InsertList::rowHeight);
-    if (sends)
-    {
-        const int free = owner.getHeight() - minFaderRoom - owner.wantedFaderTop();   // the most rows that still leave the fader its length
-        const int rows = juce::jlimit (1, juce::jmax (1, juce::jmin (tallestSends, owner.shownSendRows() + juce::jmax (0, free) / InsertList::rowHeight)), startRows + dRows);
-        if (rows == manualSendRows) return;
-        manualSendRows = rows;
-        if (sharedSettings != nullptr) sharedSettings->setValue ("sendRows", rows);
-        return;
-    }
     const int maxRows = juce::jmax (2, (owner.getHeight() - minFaderRoom - owner.minFaderTop() - 6) / InsertList::rowHeight);
     const int rows = juce::jlimit (2, juce::jmax (2, juce::jmin (juce::jmin (16, maxRows), tallestList)), startRows + dRows);
     if (rows == manualInsertRows) return;
@@ -1183,7 +1419,6 @@ void ChannelStrip::InsertGrip::mouseDrag (const juce::MouseEvent& e)
 
 void ChannelStrip::InsertGrip::mouseDoubleClick (const juce::MouseEvent&)
 {
-    if (sends) { manualSendRows = -1; if (sharedSettings != nullptr) sharedSettings->setValue ("sendRows", -1); return; }
     manualInsertRows = -1;
     if (sharedSettings != nullptr) sharedSettings->setValue ("insertRows", -1);
 }
@@ -1201,7 +1436,7 @@ int ChannelStrip::wantedFaderTop() const
 {
     const int ins = shownInsertRows(), routes = routeList.rowsWanted();
     return 44 + (showDrive ? driveHeight : 0) + 40 + 6 + 24 + (isInstrumentTrack (track) ? 30 : 6) + ins * InsertList::rowHeight + (ins > 0 ? (showInserts ? 2 : 6) : 0)
-           + routes * RouteList::rowHeight + 6 + insertGripHeight() + sendGripHeight() + shownSendRows() * RouteList::rowHeight + (! showInserts && shownSendRows() > 0 ? 4 : 0);
+           + routes * RouteList::rowHeight + 6 + insertGripHeight() + shownSendRows() * RouteList::rowHeight + (! showInserts && shownSendRows() > 0 ? 4 : 0);
 }
 
 // ------------------------------------------------------------------ pop-up mixer
@@ -1211,7 +1446,6 @@ MiniMixer::MiniMixer (ProjectDocument& d, EngineHost& h, SessionController& sc, 
 {
     ChannelStrip::sharedSettings = &settings;
     ChannelStrip::manualInsertRows = settings.getIntValue ("insertRows", -1);
-    ChannelStrip::manualSendRows = settings.getIntValue ("sendRows", -1);
     view.setViewedComponent (&holder, false);
     view.setScrollBarsShown (false, true);
     addAndMakeVisible (view);
