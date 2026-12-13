@@ -134,6 +134,7 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     addAndMakeVisible (routeList);
     insertList.setTooltip ("Plugins on this track (after its NAM amp, before the fader). Click a plugin to open it, right-click for more.");
     insertView.setViewedComponent (&insertList, false);
+    insertView.setInterceptsMouseClicks (false, true);   // the empty part of the view belongs to the strip
     insertView.setVisible (false);   // the rack above the strip shows the plugins
     insertView.setScrollBarsShown (true, false);
     insertView.setScrollBarThickness (6);
@@ -214,10 +215,21 @@ void InsertList::paint (juce::Graphics& g)
     }
 }
 
-void InsertList::mouseDown (const juce::MouseEvent&) { dragging = false; }
+// below the last row the list is empty space: clicks and drags there belong to the strip (select it, drag it with its neighbours)
+static ChannelStrip* stripForBlankSpace (InsertList& l, const juce::MouseEvent& e, int rows, int rowHeight)
+{
+    return e.getMouseDownY() >= rows * rowHeight ? l.findParentComponentOfClass<ChannelStrip>() : nullptr;
+}
+
+void InsertList::mouseDown (const juce::MouseEvent& e)
+{
+    dragging = false;
+    if (auto* s = stripForBlankSpace (*this, e, rowsWanted(), rowHeight)) s->mouseDown (e.getEventRelativeTo (s));
+}
 
 void InsertList::mouseDrag (const juce::MouseEvent& e)
 {
+    if (auto* s = stripForBlankSpace (*this, e, rowsWanted(), rowHeight)) { s->mouseDrag (e.getEventRelativeTo (s)); return; }
     const int row = e.getMouseDownY() / rowHeight - ampRows();
     const bool ampRow = row < 0 && ampRows() > 0 && e.getMouseDownY() >= 0;   // the NAM amp: drag it onto another track to copy it
     if (dragging || (row < 0 && ! ampRow) || row >= rig::numInserts (track) || e.getDistanceFromDragStart() < 5) return;
@@ -233,6 +245,7 @@ void InsertList::mouseDrag (const juce::MouseEvent& e)
 
 void InsertList::mouseUp (const juce::MouseEvent& e)
 {
+    if (auto* s = stripForBlankSpace (*this, e, rowsWanted(), rowHeight)) { s->mouseUp (e.getEventRelativeTo (s)); return; }
     if (dragging || ! e.mouseWasClicked()) return;
     const int amp = ampRows(), row = e.y / rowHeight - amp, n = rig::numInserts (track);
     if (row < 0)

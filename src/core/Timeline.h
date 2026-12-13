@@ -20,6 +20,11 @@ namespace ids
     #undef FF_TL_ID
 }
 
+/** True for a clip node or anything inside one (its fades, MIDI notes...). A track's strip / header ignores these: moving
+    hundreds of cuts would otherwise refresh and re-layout it once per clip property. */
+inline bool isClipData (const juce::ValueTree& n) { return n.hasType (ids::CLIP) || n.getParent().hasType (ids::CLIP); }
+
+
 constexpr int maxTracks = 128;
 constexpr double defaultFade = 0.005; // 5 ms fades avoid clicks at clip edges
 

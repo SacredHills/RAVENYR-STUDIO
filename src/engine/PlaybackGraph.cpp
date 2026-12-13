@@ -270,14 +270,22 @@ std::unique_ptr<PlaybackGraph> buildPlaybackGraph (const juce::ValueTree& tracks
         // gather clips in layer order with their audio
         std::vector<ClipSpan> spans;
         std::vector<std::shared_ptr<const CachedAudio>> audio;
+        std::map<juce::String, std::shared_ptr<const CachedAudio>> audioByFile;   // a track is often hundreds of cuts of one file: look each file up once
         for (const auto& c : t)
         {
             if (! c.hasType (ids::CLIP) || midiclip::isMidiClip (c))
                 continue;
-            const auto f = project::Bundle::fromPortablePath (mediaBundle, c[ids::file].toString());
+            const auto portable = c[ids::file].toString();
             std::shared_ptr<const CachedAudio> a;
-            if (f != juce::File())
-                a = opt.waitForAudio ? cache.loadSync (f) : cache.get (f);
+            if (const auto known = audioByFile.find (portable); known != audioByFile.end())
+                a = known->second;
+            else
+            {
+                const auto f = project::Bundle::fromPortablePath (mediaBundle, portable);
+                if (f != juce::File())
+                    a = opt.waitForAudio ? cache.loadSync (f) : cache.get (f);
+                audioByFile.emplace (portable, a);
+            }
             if (a == nullptr)
             {
                 if (! (bool) c[ids::muted]) ++g->missingClips;

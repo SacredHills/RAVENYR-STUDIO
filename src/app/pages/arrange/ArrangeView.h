@@ -84,9 +84,9 @@ private:
     ArrangeView& owner;
     juce::ValueTree track;
     int hover = -2;
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { repaint(); }
-    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override { repaint(); }
-    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { repaint(); }
+    void valueTreePropertyChanged (juce::ValueTree& n, const juce::Identifier&) override { if (! timeline::isClipData (n)) repaint(); }
+    void valueTreeChildAdded (juce::ValueTree& p, juce::ValueTree& c) override { if (! timeline::isClipData (c) && ! timeline::isClipData (p)) repaint(); }
+    void valueTreeChildRemoved (juce::ValueTree& p, juce::ValueTree& c, int) override { if (! timeline::isClipData (c) && ! timeline::isClipData (p)) repaint(); }
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override { repaint(); }
 };
 
@@ -138,7 +138,7 @@ private:
     double gainPrev = 0.0;
     void refresh();
     void showMenu();
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { refresh(); }
+    void valueTreePropertyChanged (juce::ValueTree& n, const juce::Identifier&) override { if (! timeline::isClipData (n)) refresh(); }   // not per clip edit
     // the instrument is a child node: choosing or removing one changes the name shown on the header
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& c) override { if (c.hasType (midiclip::INSTRUMENT)) refresh(); }
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& c, int) override { if (c.hasType (midiclip::INSTRUMENT)) refresh(); }

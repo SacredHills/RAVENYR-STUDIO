@@ -225,9 +225,10 @@ private:
     bool updating = false;
     double faderPrev = 0.0;
     void refresh();
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { refresh(); resized(); }
-    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override { refresh(); resized(); }
-    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { refresh(); resized(); }
+    // clip edits do not concern the strip (a track can have hundreds of cuts moving at once)
+    void valueTreePropertyChanged (juce::ValueTree& n, const juce::Identifier&) override { if (! timeline::isClipData (n)) { refresh(); resized(); } }
+    void valueTreeChildAdded (juce::ValueTree& p, juce::ValueTree& c) override { if (! timeline::isClipData (c) && ! timeline::isClipData (p)) { refresh(); resized(); } }
+    void valueTreeChildRemoved (juce::ValueTree& p, juce::ValueTree& c, int) override { if (! timeline::isClipData (c) && ! timeline::isClipData (p)) { refresh(); resized(); } }
     void changeListenerCallback (juce::ChangeBroadcaster*) override { insertList.repaint(); }
 };
 

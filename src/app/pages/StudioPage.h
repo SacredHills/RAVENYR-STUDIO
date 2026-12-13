@@ -28,7 +28,7 @@ private:
     void commitName();
     void commitNotes();
     void refresh();
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { refresh(); }
+    void valueTreePropertyChanged (juce::ValueTree& n, const juce::Identifier&) override { if (! timeline::isClipData (n)) refresh(); }
 };
 
 /** Editor section: the arrange window (tracks, clips, recording). The project sheet opens from File > Project Info. */

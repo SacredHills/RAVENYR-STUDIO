@@ -1,4 +1,5 @@
 #include "Timeline.h"
+#include <map>
 
 namespace ff::timeline
 {
@@ -165,32 +166,32 @@ double songEnd (const juce::ValueTree& tracks)
 namespace
 {
     struct Cover { double start, end, leftFade, rightFade; };
+    /** Regions already covered by clips above, kept sorted by start and apart from each other (overlapping or touching ones are merged),
+        so adding a clip and finding what is under it cost O(log n) instead of rebuilding the whole list per clip. */
+    using Covers = std::map<double, Cover>;
 
-    void addCover (std::vector<Cover>& covers, Cover c)
+    void addCover (Covers& covers, Cover c)
     {
         if (c.end <= c.start)
             return;
-        std::vector<Cover> out;
-        for (auto& x : covers)
+        auto it = covers.lower_bound (c.start);
+        if (it != covers.begin() && std::prev (it)->second.end >= c.start)
+            --it;   // the cover just before reaches into this one
+        while (it != covers.end() && it->second.start <= c.end)
         {
-            if (x.end < c.start || x.start > c.end)
-            {
-                out.push_back (x);
-                continue;
-            }
+            const auto& x = it->second;
             if (x.start < c.start) { c.start = x.start; c.leftFade = x.leftFade; }
             if (x.end > c.end) { c.end = x.end; c.rightFade = x.rightFade; }
+            it = covers.erase (it);
         }
-        out.push_back (c);
-        std::sort (out.begin(), out.end(), [] (const Cover& a, const Cover& b) { return a.start < b.start; });
-        covers.swap (out);
+        covers.emplace (c.start, c);
     }
 }
 
 std::vector<Piece> visiblePieces (const std::vector<ClipSpan>& clips)
 {
     std::vector<Piece> pieces;
-    std::vector<Cover> covers; // full-level regions of clips above the one being processed
+    Covers covers; // full-level regions of clips above the one being processed
 
     for (int i = (int) clips.size() - 1; i >= 0; --i)
     {
@@ -220,8 +221,12 @@ std::vector<Piece> visiblePieces (const std::vector<ClipSpan>& clips)
             pieces.push_back (p);
         };
 
-        for (auto& cv : covers)
+        auto first = covers.upper_bound (cursor);   // the first cover that can reach this clip
+        if (first != covers.begin() && std::prev (first)->second.end > cursor)
+            --first;
+        for (auto ci = first; ci != covers.end() && ci->second.start < e; ++ci)
         {
+            const auto& cv = ci->second;
             if (cv.end <= cursor || cv.start >= e)
                 continue;
             if (cv.start > cursor)

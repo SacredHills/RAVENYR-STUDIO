@@ -1,4 +1,7 @@
 #include "ArrangeView.h"
+#include <algorithm>
+#include <unordered_set>
+#include <map>
 #include "core/RawAudio.h"
 #include "core/MidiClip.h"
 
@@ -1707,12 +1710,50 @@ void TimelineCanvas::mouseDown (const juce::MouseEvent& e)
     originals.clear();
     auto& sel = owner.selection;
     if (mode == Mode::move)   // clips on grouped tracks come along
-        for (int i = 0, n = sel.size(); i < n; ++i)
-            for (auto& p : owner.groupPartners (sel[i])) sel.addIfNotAlreadyThere (p);
+    {
+        // one pass over the grouped tracks (sorted by start) instead of scanning them again for every selected clip
+        struct Entry { double start, end; juce::ValueTree clip; };
+        std::map<juce::String, std::map<juce::String, std::vector<Entry>>> groups;   // group -> track id -> clips by start
+        bool anyMidi = false;
+        for (auto t : owner.doc.tracks())
+        {
+            const auto grp = t[ids::group].toString();
+            if (grp.isEmpty()) continue;
+            auto& list = groups[grp][t[ids::id].toString()];
+            for (auto c : t)
+                if (c.hasType (ids::CLIP)) { anyMidi = anyMidi || midiclip::isMidiClip (c); list.push_back ({ prop (c, ids::start), clipEnd (c), c }); }
+        }
+        if (! groups.empty() && ! juce::ModifierKeys::currentModifiers.isAltDown())
+        {
+            std::unordered_set<juce::String> have;
+            for (auto& c : sel) have.insert (c[ids::id].toString());
+            for (int i = 0, n = sel.size(); i < n; ++i)
+            {
+                const auto c = sel[i];
+                if (anyMidi) { for (auto& p : owner.groupPartners (c)) if (have.insert (p[ids::id].toString()).second) sel.add (p); continue; }
+                const auto track = c.getParent();
+                const auto grp = track[ids::group].toString();
+                if (grp.isEmpty()) continue;
+                const double s = prop (c, ids::start), e = clipEnd (c);
+                for (auto& [tid, list] : groups[grp])
+                {
+                    if (tid == track[ids::id].toString()) continue;
+                    if (list.empty()) continue;
+                    auto it = std::lower_bound (list.begin(), list.end(), s - 0.002, [] (const Entry& a, double v) { return a.start < v; });
+                    for (; it != list.end() && it->start < s + 0.002; ++it)
+                        if (std::abs (it->end - e) < 0.002 && have.insert (it->clip[ids::id].toString()).second) sel.add (it->clip);
+                }
+            }
+        }
+    }
     juce::Array<juce::ValueTree> edited { clip };
     edited.addArray (owner.groupPartners (clip));   // trims and fades also apply to the grouped twins
-    for (auto& c : sel)                              // ... and to every other selected clip (drag one edge, they all follow)
-        if (sel.contains (clip)) edited.addIfNotAlreadyThere (c);
+    if (sel.contains (clip))                         // ... and to every other selected clip (drag one edge, they all follow)
+    {
+        std::unordered_set<juce::String> inEdited;
+        for (auto& c : edited) inEdited.insert (c[ids::id].toString());
+        for (auto& c : sel) if (inEdited.insert (c[ids::id].toString()).second) edited.add (c);
+    }
     for (auto& c : (mode == Mode::move ? sel : edited))
         originals.push_back ({ c, prop (c, ids::start), prop (c, ids::length), prop (c, ids::offset), prop (c, ids::fadeIn),
                                prop (c, ids::fadeOut), owner.doc.tracks().indexOf (c.getParent()), prop (c, ids::gainDb) });
