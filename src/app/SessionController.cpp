@@ -1,4 +1,5 @@
 #include "SessionController.h"
+#include "StudioLookAndFeel.h"
 #include "core/DrumModel.h"
 #include "plugins/PluginManager.h"
 #include "engine/fx/BuiltinPlugins.h"
@@ -286,12 +287,12 @@ bool SessionController::applyTrackPreset (juce::ValueTree track, const juce::Fil
 
 void SessionController::addTrackPresetItems (juce::PopupMenu& m, const juce::ValueTree& track, int baseId) const
 {
-    const int n = tracksForEdit (track).size();
+    (void) track;
     m.addItem (baseId, "Save this track as a preset...");
     const auto files = trackPresetFolder().findChildFiles (juce::File::findFiles, false, "*.rvntrack");
     if (! files.isEmpty()) m.addSeparator();
     for (int i = 0; i < files.size() && i < 150; ++i)
-        m.addItem (baseId + 10 + i, (n > 1 ? "Load onto the " + juce::String (n) + " selected:  " : "Load:  ") + files[i].getFileNameWithoutExtension());
+        m.addItem (baseId + 10 + i, files[i].getFileNameWithoutExtension());
     if (! files.isEmpty()) m.addSeparator();
     m.addItem (baseId + 1, "Show the presets folder");
     m.addItem (baseId + 2, "Delete a preset...", ! files.isEmpty());
@@ -470,6 +471,110 @@ void SessionController::showAmpMenu (juce::ValueTree track, juce::Component* tar
     });
 }
 
+namespace
+{
+/** The "add plugin" list with a search box: lists every plugin of the menu, filtered as you type. */
+class PluginPicker final : public juce::Component, private juce::ListBoxModel, private juce::TextEditor::Listener
+{
+public:
+    PluginPicker (const juce::PopupMenu& menu, const juce::String& pasteName, std::function<void (int)> onPick)
+        : pick (std::move (onPick)), pasteLabel (pasteName)
+    {
+        collect (menu, {});
+        search.setTextToShowWhenEmpty ("Search plugins...", palette::textDim);
+        search.addListener (this);
+        search.setFont (uiFont (13.0f));
+        addAndMakeVisible (search);
+        list.setModel (this);
+        list.setRowHeight (22);
+        list.setColour (juce::ListBox::backgroundColourId, palette::well);
+        addAndMakeVisible (list);
+        setSize (320, 440);
+        refilter();
+    }
+    void visibilityChanged() override
+    {
+        if (isShowing())
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PluginPicker> (this)] { if (safe != nullptr) safe->search.grabKeyboardFocus(); });
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (6);
+        search.setBounds (r.removeFromTop (26));
+        r.removeFromTop (6);
+        list.setBounds (r);
+    }
+private:
+    struct Entry { juce::String text, group; int id; };
+    void collect (const juce::PopupMenu& m, const juce::String& group)
+    {
+        juce::String section;
+        juce::PopupMenu::MenuItemIterator it (m);
+        while (it.next())
+        {
+            auto& item = it.getItem();
+            if (item.isSeparator) continue;
+            if (item.isSectionHeader) { section = item.text; continue; }
+            if (item.subMenu != nullptr) { collect (*item.subMenu, group.isEmpty() ? item.text : group); continue; }
+            if (item.itemID > 0 && item.isEnabled) all.push_back ({ item.text, group.isNotEmpty() ? group : section, item.itemID });
+        }
+    }
+    void refilter()
+    {
+        shown.clear();
+        const auto q = search.getText().trim().toLowerCase();
+        if (pasteLabel.isNotEmpty() && q.isEmpty()) shown.push_back ({ "Paste plugin: " + pasteLabel, {}, -3 });
+        for (auto& e : all)
+            if (q.isEmpty() || e.text.toLowerCase().contains (q) || e.group.toLowerCase().contains (q)) shown.push_back (e);
+        if (q.isEmpty()) shown.push_back ({ "Scan for plugins / manage...", {}, -2 });
+        list.updateContent();
+        list.repaint();
+        if (! shown.empty()) list.selectRow (0, false, true);
+    }
+    void choose (int row)
+    {
+        if (row < 0 || row >= (int) shown.size()) return;
+        const int id = shown[(size_t) row].id;
+        juce::Component::SafePointer<juce::Component> box (findParentComponentOfClass<juce::CallOutBox>());
+        pick (id);
+        if (box != nullptr) if (auto* c = dynamic_cast<juce::CallOutBox*> (box.getComponent())) c->dismiss();
+    }
+    int getNumRows() override { return (int) shown.size(); }
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+    {
+        if (row >= (int) shown.size()) return;
+        if (selected) { g.setColour (palette::accent.withAlpha (0.35f)); g.fillRect (0, 0, w, h); }
+        auto& e = shown[(size_t) row];
+        g.setFont (uiFont (12.5f));
+        g.setColour (palette::text);
+        auto r = juce::Rectangle<int> (0, 0, w, h).reduced (8, 0);
+        if (e.group.isNotEmpty())
+        {
+            g.setColour (palette::textDim);
+            g.setFont (uiFont (10.5f));
+            g.drawText (e.group, r.removeFromRight (juce::jmin (110, w / 3)), juce::Justification::centredRight, true);
+            g.setColour (palette::text);
+            g.setFont (uiFont (12.5f));
+        }
+        g.drawText (e.text, r, juce::Justification::centredLeft, true);
+    }
+    void listBoxItemClicked (int row, const juce::MouseEvent&) override { choose (row); }
+    void textEditorTextChanged (juce::TextEditor&) override { refilter(); }
+    void textEditorReturnKeyPressed (juce::TextEditor&) override { choose (juce::jmax (0, list.getSelectedRow())); }
+    void textEditorEscapeKeyPressed (juce::TextEditor&) override
+    {
+        if (auto* c = findParentComponentOfClass<juce::CallOutBox>()) c->dismiss();
+    }
+    bool keyPressed (const juce::KeyPress& k) override { return list.keyPressed (k); }
+    std::function<void (int)> pick;
+    juce::String pasteLabel;
+    std::vector<Entry> all, shown;
+    juce::TextEditor search;
+    juce::ListBox list;
+    friend class juce::Component;
+};
+}
+
 void SessionController::showAddInsertMenu (juce::ValueTree track, juce::Component* target)
 {
     if (plugins == nullptr || ! track.isValid()) return;
@@ -479,16 +584,8 @@ void SessionController::showAddInsertMenu (juce::ValueTree track, juce::Componen
         return;
     }
     juce::PopupMenu m;
-    if (! plugins->clipboard.empty() && plugins->clipboard.descXml.isNotEmpty())
-    {
-        m.addItem (-3, "Paste plugin: " + plugins->clipboard.name);
-        m.addSeparator();
-    }
     plugins->addToMenu (m, 1);
-    m.addSeparator();
-    m.addItem (-2, "Scan for plugins / manage...");
-    juce::Component::SafePointer<juce::Component> safeTarget (target);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withMousePosition(), [this, track, safeTarget] (int r) {
+    const auto handle = [this, track] (int r) {
         if (r == 0) return;
         if (r == -2) { plugins->showManager(); return; }
         if (r == -3)
@@ -506,7 +603,11 @@ void SessionController::showAddInsertMenu (juce::ValueTree track, juce::Componen
         const int slot = rig::addInsert (track, desc, name, &doc.undo());
         if (slot < 0) return;
         showNewInsert (track, slot, desc);
-    });
+    };
+    // a search box on top of the plugin list: type to filter, Enter takes the first match
+    auto picker = std::make_unique<PluginPicker> (m, plugins->clipboard.empty() || plugins->clipboard.descXml.isEmpty() ? juce::String() : plugins->clipboard.name, handle);
+    const auto area = target != nullptr ? target->getScreenBounds() : juce::Rectangle<int> (juce::Desktop::getMousePosition(), juce::Desktop::getMousePosition()).expanded (2);
+    juce::CallOutBox::launchAsynchronously (std::move (picker), area, nullptr);
 }
 
 void SessionController::showNewInsert (juce::ValueTree track, int slot, const juce::String& descXml)
