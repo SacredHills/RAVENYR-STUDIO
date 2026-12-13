@@ -111,7 +111,7 @@ private:
 
     // amp: model
     juce::TextButton loadModelButton { "Load model..." }, clearModelButton { "Use built-in amp" };
-    juce::TextButton normaliseButton { "Normalise loudness" }, calibrateButton { "Calibrate input" };
+    juce::TextButton normaliseButton { "Normalise loudness" }, calibrateButton { "Calibrate input" }, lightButton { "Light model" };
     juce::Label modelLabel, modelInfo;
     FileBrowserList models { settings, "namFolder", "*.nam", "models" };
     FileBrowserList irs { settings, "irFolder", "*.wav;*.aif;*.aiff;*.flac", "impulse responses" };

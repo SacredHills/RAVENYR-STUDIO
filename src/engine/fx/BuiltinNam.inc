@@ -10,11 +10,11 @@ namespace namamp
 constexpr int numFiles = 2;   // 0 = NAM capture, 1 = cabinet
 inline const char* fileProp (int k) { return k == 0 ? "namFile" : "irFile"; }
 
-const std::array<int, 17>& exposed()
+const std::array<int, 18>& exposed()
 {
     using namespace ff::rig;
-    static const std::array<int, 17> p { { inGain, gateOn, gateThresh, gateRelease, namNormalize, namCalibrate, calLevel, ampGain, ampLevel,
-                                           bass, mid, treble, presence, cabLowCut, cabHighCut, cabPhase1, outGain } };
+    static const std::array<int, 18> p { { inGain, gateOn, gateThresh, gateRelease, namNormalize, namCalibrate, calLevel, ampGain, ampLevel,
+                                           bass, mid, treble, presence, cabLowCut, cabHighCut, cabPhase1, outGain, namLight } };
     return p;
 }
 
@@ -29,6 +29,7 @@ Layout makeLayout()
         if (p == ff::rig::gateThresh) label = "Gate threshold";
         if (p == ff::rig::gateRelease) label = "Gate release";
         if (p == ff::rig::namNormalize) label = "Normalise";
+        if (p == ff::rig::namLight) label = "Light model";
         if (p == ff::rig::namCalibrate) label = "Calibrate";
         if (p == ff::rig::ampGain) label = "Gain (no capture)";
         if (p == ff::rig::ampLevel) label = "Amp level";
@@ -227,7 +228,7 @@ private:
 
     juce::dsp::ConvolutionMessageQueue queue { 64 };
     ff::fx::AmpRig rig;
-    std::array<juce::RangedAudioParameter*, 17> cached {};
+    std::array<juce::RangedAudioParameter*, 18> cached {};
     std::vector<float> rightScratch;
     std::atomic<double> rate { 48000.0 };
     std::atomic<int> maxBlock { 512 };
@@ -372,7 +373,7 @@ public:
         big (inGain, "Input");           big (gateThresh, "Gate");   big (bass, "Bass");        big (mid, "Mid");
         big (treble, "Treble");          big (presence, "Presence"); big (ampLevel, "Volume");  big (outGain, "Master");
         addSwitch (gateOn, "Gate on");   small (gateRelease, "Release");
-        addSwitch (namNormalize, "Normalise"); addSwitch (namCalibrate, "Calibrate"); small (calLevel, "Interface"); small (ampGain, "No-capture gain");
+        addSwitch (namNormalize, "Normalise"); addSwitch (namLight, "Light model"); addSwitch (namCalibrate, "Calibrate"); small (calLevel, "Interface"); small (ampGain, "No-capture gain");
         small (cabLowCut, "Low cut");    small (cabHighCut, "High cut");
         addSwitch (cabPhase1, "Cab phase");
 

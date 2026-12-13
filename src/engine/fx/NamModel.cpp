@@ -172,6 +172,20 @@ float NamModel::calibrationGain (float interfaceDbu) const noexcept
     return (float) std::pow (10.0, juce::jlimit (-40.0, 40.0, (double) interfaceDbu - meta.inputLevelDbu) / 20.0);
 }
 
+bool NamModel::isSlimmable() const noexcept
+{
+    return dynamic_cast<nam::SlimmableModel*> (dsp.get()) != nullptr;
+}
+
+void NamModel::setLight (bool wantLight)
+{
+    if (auto* sm = dynamic_cast<nam::SlimmableModel*> (dsp.get()))
+    {
+        sm->SetSlimmableSize (wantLight ? 0.0 : 1.0);   // the container prepares the new size before the audio thread switches to it
+        light = wantLight;
+    }
+}
+
 void NamModel::prepare (double rate, int block)
 {
     devRate = rate;

@@ -29,6 +29,7 @@ AmpRig::AmpRig (juce::dsp::ConvolutionMessageQueue* queue)
     for (int p = 0; p < numParams; ++p) params[(size_t) p].store (info (p).def);
     retiredModels.prepare (32);
     retiredIrs.prepare (32);
+    startTimer (150);   // applies the Light model switch (message thread)
     using C = juce::dsp::Convolution;
     convolution = queue != nullptr ? std::make_unique<C> (C::Latency { 0 }, *queue) : std::make_unique<C>();
     convolution2 = queue != nullptr ? std::make_unique<C> (C::Latency { 0 }, *queue) : std::make_unique<C>();
@@ -36,6 +37,7 @@ AmpRig::AmpRig (juce::dsp::ConvolutionMessageQueue* queue)
 
 AmpRig::~AmpRig()
 {
+    stopTimer();
     delete pendingModel.exchange (nullptr);
     delete pendingIr1.exchange (nullptr);
     delete pendingIr2.exchange (nullptr);
@@ -49,10 +51,21 @@ void AmpRig::setParamsFrom (const juce::ValueTree& t)
     order.store (packOrder (getOrder (t)));
 }
 
+void AmpRig::applyLightMode()
+{
+    if (auto* m = liveModel.load())
+    {
+        const bool want = getParam (namLight) >= 0.5f;
+        if (m->isSlimmable() && m->isLight() != want)
+            m->setLight (want);
+    }
+}
+
 void AmpRig::setModel (std::unique_ptr<NamModel> m)
 {
     if (m == nullptr) { clearModel(); return; }
     clearRequested = false;
+    m->setLight (getParam (namLight) >= 0.5f);   // a new capture starts in the size the switch asks for
     delete pendingModel.exchange (m.release());   // a model never seen by the audio thread
 }
 
@@ -102,6 +115,7 @@ void AmpRig::takeOverIrs() noexcept
 
 void AmpRig::finishLoadingOffline()
 {
+    applyLightMode();
     takeOverIrs();   // offline nothing else is running: the loads go in from here
     if (maxBlock > 0)
         { convolution->prepare ({ sr, (juce::uint32) maxBlock, 1 }); convolution2->prepare ({ sr, (juce::uint32) maxBlock, 1 }); }   // installs the most recently loaded IRs synchronously
@@ -125,6 +139,7 @@ void AmpRig::takeOverModel() noexcept
     };
     if (clearRequested.exchange (false))
     {
+        liveModel.store (nullptr);
         retire (model);
         model = nullptr;
     }
@@ -132,6 +147,7 @@ void AmpRig::takeOverModel() noexcept
     {
         retire (model);
         model = m;
+        liveModel.store (m);
         model->reset();
         normG.setCurrentAndTargetValue (getParam (namNormalize) >= 0.5f ? model->normalisationGain() : 1.0f);
         calG.setCurrentAndTargetValue (getParam (namCalibrate) >= 0.5f ? model->calibrationGain (getParam (calLevel)) : 1.0f);

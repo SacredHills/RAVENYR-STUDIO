@@ -21,7 +21,7 @@ namespace ff::fx
       - prepare() allocates: call it only while no audio callback is processing this rig, and never at the same
         time as setModel / setImpulseResponse (the owner serialises them);
       - process() is real-time safe. */
-class AmpRig
+class AmpRig : private juce::Timer
 {
 public:
     explicit AmpRig (juce::dsp::ConvolutionMessageQueue* sharedQueue = nullptr);
@@ -83,6 +83,11 @@ private:
     std::atomic<NamModel*> pendingModel { nullptr };
     std::atomic<bool> clearRequested { false };
     NamModel* model = nullptr;
+    /** The model the audio thread is playing, for the message thread: models are only freed on the message thread (collectGarbage),
+        so the timer can use it safely. Applies the "Light model" switch, which has to prepare the other size off the audio thread. */
+    std::atomic<NamModel*> liveModel { nullptr };
+    void timerCallback() override { applyLightMode(); }
+    void applyLightMode();
     SpscFifo<NamModel*> retiredModels;
     void takeOverModel() noexcept;
 

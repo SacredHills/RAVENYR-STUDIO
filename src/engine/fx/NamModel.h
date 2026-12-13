@@ -52,6 +52,13 @@ public:
         captured at (1 if the capture stores no input level). */
     float calibrationGain (float interfaceDbu) const noexcept;
 
+    /** Slimmable models (NAM 0.7 "SlimmableContainer") hold several sizes of the same amp. Light runs the smallest: several
+        times cheaper, a little less detailed. Not real-time safe (it prepares the other size): call it from the message thread
+        while the audio thread keeps playing the current one. No effect on models that are not slimmable. */
+    bool isSlimmable() const noexcept;
+    void setLight (bool light);
+    bool isLight() const noexcept { return light; }
+
     /** Mono, in place, at the device rate. n <= the prepared block size. */
     void process (float* io, int n) noexcept;
     /** Clears the resampler state (not the network's internal history). */
@@ -73,5 +80,6 @@ private:
     Biquad aa1, aa2;
     std::vector<float> inBuf, outBuf, modelIn, modelOut;
     int inCount = 0, outCount = 0;
+    bool light = false;
 };
 } // namespace ff::fx

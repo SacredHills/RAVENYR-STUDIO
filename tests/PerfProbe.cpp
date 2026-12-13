@@ -1,5 +1,7 @@
 #include <juce_core/juce_core.h>
-#include <dlfcn.h>
+#if JUCE_LINUX
+ #include <dlfcn.h>
+#endif
 #include "core/GuitarPro.h"
 #include "core/ProjectFile.h"
 #include "core/DrumModel.h"
@@ -24,7 +26,11 @@ struct PerfProbe : juce::UnitTest
             {
                 const int block = 512;
                 m->prepare (44100.0, block);
+                #if JUCE_LINUX
                 auto* mallocCount = (volatile long*) dlsym (RTLD_DEFAULT, "g_malloc_count");
+#else
+                volatile long* mallocCount = nullptr;
+#endif
                 long startAllocs = 0;
                 std::vector<float> io ((size_t) block);
                 juce::Random rnd (3);

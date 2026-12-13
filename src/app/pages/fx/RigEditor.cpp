@@ -410,7 +410,7 @@ RigEditor::RigEditor (ProjectDocument& d, EngineHost& h, SessionController& s, j
     for (auto* b : { &pluginOpenButton, &pluginReplaceButton, &pluginRemoveButton, &pluginManagerButton })
         addChildComponent (b);
     for (auto* b : { &blockOnButton, &moveLeftButton, &moveRightButton, &loadModelButton, &clearModelButton,
-                     &normaliseButton, &calibrateButton, &loadIrButton, &clearIrButton })
+                     &normaliseButton, &calibrateButton, &lightButton, &loadIrButton, &clearIrButton })
         addChildComponent (b);
 
     loadModelButton.onClick = [this] {
@@ -426,6 +426,13 @@ RigEditor::RigEditor (ProjectDocument& d, EngineHost& h, SessionController& s, j
         if (! target.isValid()) return;
         if (auto* u = um()) u->beginNewTransaction ("Calibrate input");
         set (target, namCalibrate, get (target, namCalibrate) >= 0.5f ? 0.0f : 1.0f, um());
+    };
+    lightButton.setTooltip ("Runs the light version of a capture that comes in several sizes (the new Neural Amp Modeler format): much less CPU, "
+                            "a little less detail. Captures with one size are not affected.");
+    lightButton.onClick = [this] {
+        if (! target.isValid()) return;
+        if (auto* u = um()) u->beginNewTransaction ("Light model");
+        set (target, namLight, get (target, namLight) >= 0.5f ? 0.0f : 1.0f, um());
     };
     normaliseButton.setTooltip ("Levels every model to the same loudness (uses the loudness stored in the .nam file)");
     normaliseButton.onClick = [this] {
@@ -540,7 +547,7 @@ void RigEditor::selectBlock (int b)
         for (int p = 0; p < numParams; ++p)
         {
             const auto& pi = info (p);
-            if ((pi.block != b && ! (b == amp && pi.block == eq)) || pi.isSwitch || p == namNormalize) continue;
+            if ((pi.block != b && ! (b == amp && pi.block == eq)) || pi.isSwitch || p == namNormalize || p == namLight) continue;
             if (p == delayStereo || p == cabPhase1 || p == cabPhase2) continue;   // buttons
             if (p == cabBlend && target[ids::irFile2].toString().isEmpty()) continue;
             if (p == ampGain && ! target[ids::namFile].toString().isEmpty()) continue;   // built-in amp only
@@ -628,7 +635,7 @@ void RigEditor::refreshAll()
         pluginInfo.setColour (juce::Label::textColourId, ps.error.isNotEmpty() ? palette::bad : palette::text);
         pluginOpenButton.setEnabled (ps.loaded && plugins != nullptr);
     }
-    for (auto* c : std::initializer_list<juce::Component*> { &loadModelButton, &clearModelButton, &normaliseButton, &calibrateButton, &modelLabel,
+    for (auto* c : std::initializer_list<juce::Component*> { &loadModelButton, &clearModelButton, &normaliseButton, &calibrateButton, &lightButton, &modelLabel,
                                                              &modelInfo, &models })
         c->setVisible (isAmp);
     for (auto* c : std::initializer_list<juce::Component*> { &loadIrButton, &clearIrButton, &loadIr2Button, &clearIr2Button, &phase1Button, &phase2Button, &cab1Label, &cab2Label, &irLabel, &irs })
@@ -641,6 +648,7 @@ void RigEditor::refreshAll()
         if (b->extraButton.isVisible() != (onBrowseTone3000 != nullptr)) { b->extraButton.setVisible (onBrowseTone3000 != nullptr); b->resized(); }
     normaliseButton.setToggleState (has && get (target, namNormalize) >= 0.5f, juce::dontSendNotification);
     calibrateButton.setToggleState (has && get (target, namCalibrate) >= 0.5f, juce::dontSendNotification);
+    lightButton.setToggleState (has && get (target, namLight) >= 0.5f, juce::dontSendNotification);
     if (has)
     {
         models.setCurrent (juce::File (target[ids::namFile].toString().isEmpty() ? juce::String() : target[ids::namFile].toString()));
@@ -1063,6 +1071,8 @@ void RigEditor::layoutDetail (juce::Rectangle<int> r)
         normaliseButton.setBounds (buttons.removeFromLeft (150));
         buttons.removeFromLeft (6);
         calibrateButton.setBounds (buttons.removeFromLeft (124));
+        buttons.removeFromLeft (6);
+        lightButton.setBounds (buttons.removeFromLeft (110));
         r.removeFromTop (8);
         modelLabel.setBounds (r.removeFromTop (24));
         modelInfo.setBounds (r.removeFromTop (84));
