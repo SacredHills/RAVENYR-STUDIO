@@ -6,6 +6,7 @@
 #include "core/Timeline.h"
 #include "engine/AudioEngine.h"
 #include "engine/fx/NamModel.h"
+#include "engine/fx/AmpRig.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 // Optional: FF_PERF_GP=file.gp5 ff_tests  -> prints how long serialising / autosaving a project with that score takes
 struct PerfProbe : juce::UnitTest
@@ -41,6 +42,45 @@ struct PerfProbe : juce::UnitTest
                 logMessage ("NAM @44.1k/512: avg " + juce::String (total / blocks, 3) + " ms, worst " + juce::String (worst, 3) + " ms, budget "
                             + juce::String (block * 1000.0 / 44100.0, 2) + " ms; resampling " + juce::String ((int) m->isResampling()));
             }
+        }
+        if (juce::SystemStats::getEnvironmentVariable ("FF_PERF_RESAMPLE", {}).isNotEmpty())
+        {
+            juce::LagrangeInterpolator up, down;
+            std::vector<float> a (600, 0.1f), b (700, 0.0f), c (600, 0.0f);
+            auto t0 = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < 4000; ++i)
+            {
+                up.process (44100.0 / 48000.0, a.data(), b.data(), 557);
+                down.process (48000.0 / 44100.0, b.data(), c.data(), 512);
+            }
+            logMessage ("resampler up+down per 512 block: " + juce::String ((juce::Time::getMillisecondCounterHiRes() - t0) / 4000.0, 3) + " ms");
+        }
+        if (auto nf = juce::SystemStats::getEnvironmentVariable ("FF_PERF_RIG", {}); nf.isNotEmpty())
+        {
+            juce::String err;
+            auto m = ff::fx::NamModel::load (juce::File (nf), err);
+            ff::fx::AmpRig rig;
+            rig.prepare (44100.0, 512);
+            const auto irPath = juce::SystemStats::getEnvironmentVariable ("FF_PERF_IR", {});
+            if (irPath.isNotEmpty())
+            {
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (irPath)));
+                if (rd != nullptr) { juce::AudioBuffer<float> ir (1, (int) rd->lengthInSamples); rd->read (&ir, 0, (int) rd->lengthInSamples, 0, true, false); rig.setImpulseResponse (std::move (ir), rd->sampleRate); }
+            }
+            if (m != nullptr) { m->prepare (44100.0, 512); rig.setModel (std::move (m)); }
+            rig.finishLoadingOffline();
+            std::vector<float> L (512), R (512); juce::Random rnd (5);
+            double worst = 0, total = 0; const int blocks = 2000;
+            for (int b = 0; b < blocks + 100; ++b)
+            {
+                for (int i = 0; i < 512; ++i) L[(size_t) i] = R[(size_t) i] = rnd.nextFloat() * 0.5f - 0.25f;
+                auto a = juce::Time::getMillisecondCounterHiRes();
+                rig.process (L.data(), R.data(), 512);
+                auto d = juce::Time::getMillisecondCounterHiRes() - a;
+                if (b >= 100) { total += d; worst = juce::jmax (worst, d); }
+            }
+            logMessage ("AmpRig @44.1k/512: avg " + juce::String (total / blocks, 3) + " ms, worst " + juce::String (worst, 3) + " ms; modelActive " + juce::String ((int) rig.modelActive.load()) + " irActive " + juce::String ((int) rig.irActive.load()));
         }
         beginTest ("clips perf");
         if (juce::SystemStats::getEnvironmentVariable ("FF_PERF_CLIPS", {}).isNotEmpty())
