@@ -1,4 +1,5 @@
 #pragma once
+#include "../StudioLookAndFeel.h"
 #include "engine/fx/ScrollSafeSlider.h"
 #include "../EngineHost.h"
 #include "../ProjectDocument.h"
@@ -243,6 +244,9 @@ private:
         int startRows = 1, startY = 0;
     } insertGrip { *this };   // the plugin list's edge, above the sends
     InsertList insertList { session, track };
+    /** The plugin list's scroll bar: JUCE draws no thumb when the bar is shorter than its minimum thumb size, which is what a list
+        dragged up to two rows is, so this look has a small minimum. */
+    struct SlimScrollbars final : StudioLookAndFeel { int getMinimumScrollbarThumbSize (juce::ScrollBar&) override { return 8; } } slimScrollbars;
     juce::Viewport insertView;   // the plugin list scrolls when there are more plugins than room
     RouteList routeList { session, doc, track };
     RouteList sendList { session, doc, track };   // the editor mixer: the sends, in their own scrolling list under the plugins

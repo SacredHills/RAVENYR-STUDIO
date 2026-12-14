@@ -505,8 +505,10 @@ public:
         list.setBounds (r);
     }
 private:
-    struct Entry { juce::String text, group; int id; };
-    void collect (const juce::PopupMenu& m, const juce::String& group)
+    /** One plugin (id > 0) or one of the browser's own rows: a folder to open (id folderId), the way back (backId), paste / scan. */
+    struct Entry { juce::String text, group; int id; juce::StringArray path = {}; };
+    static constexpr int folderId = -100, backId = -101;
+    void collect (const juce::PopupMenu& m, const juce::StringArray& path)
     {
         juce::String section;
         juce::PopupMenu::MenuItemIterator it (m);
@@ -515,18 +517,40 @@ private:
             auto& item = it.getItem();
             if (item.isSeparator) continue;
             if (item.isSectionHeader) { section = item.text; continue; }
-            if (item.subMenu != nullptr) { collect (*item.subMenu, group.isEmpty() ? item.text : group); continue; }
-            if (item.itemID > 0 && item.isEnabled) all.push_back ({ item.text, group.isNotEmpty() ? group : section, item.itemID });
+            auto here = path;
+            if (section.isNotEmpty() && path.isEmpty()) here.add (section);
+            if (item.subMenu != nullptr) { auto sub = path; sub.add (item.text); collect (*item.subMenu, sub); continue; }
+            if (item.itemID > 0 && item.isEnabled) all.push_back ({ item.text, here.joinIntoString (" / "), item.itemID, here });
         }
     }
+    /** Nothing typed: the folders, like the menu was; typing switches to one flat, filtered list. */
     void refilter()
     {
         shown.clear();
         const auto q = search.getText().trim().toLowerCase();
-        if (pasteLabel.isNotEmpty() && q.isEmpty()) shown.push_back ({ "Paste plugin: " + pasteLabel, {}, -3 });
-        for (auto& e : all)
-            if (q.isEmpty() || e.text.toLowerCase().contains (q) || e.group.toLowerCase().contains (q)) shown.push_back (e);
-        if (q.isEmpty()) shown.push_back ({ "Scan for plugins / manage...", {}, -2 });
+        if (q.isEmpty())
+        {
+            if (! folder.isEmpty()) shown.push_back ({ juce::String (juce::CharPointer_UTF8 ("\xe2\x97\x80  Back")), folder.joinIntoString (" / "), backId });
+            else if (pasteLabel.isNotEmpty()) shown.push_back ({ "Paste plugin: " + pasteLabel, {}, -3 });
+            juce::StringArray seen;
+            for (auto& e : all)
+            {
+                if (e.path.size() < folder.size()) continue;
+                bool inside = true;
+                for (int i = 0; i < folder.size(); ++i) inside = inside && e.path[i] == folder[i];
+                if (! inside) continue;
+                if (e.path.size() == folder.size()) shown.push_back (e);
+                else if (! seen.contains (e.path[folder.size()]))
+                {
+                    seen.add (e.path[folder.size()]);
+                    shown.push_back ({ e.path[folder.size()], {}, folderId });
+                }
+            }
+            if (folder.isEmpty()) shown.push_back ({ "Scan for plugins / manage...", {}, -2 });
+        }
+        else
+            for (auto& e : all)
+                if (e.text.toLowerCase().contains (q) || e.group.toLowerCase().contains (q)) shown.push_back (e);
         list.updateContent();
         list.repaint();
         if (! shown.empty()) list.selectRow (0, false, true);
@@ -534,7 +558,10 @@ private:
     void choose (int row)
     {
         if (row < 0 || row >= (int) shown.size()) return;
-        const int id = shown[(size_t) row].id;
+        const auto e = shown[(size_t) row];
+        if (e.id == folderId) { folder.add (e.text); refilter(); search.grabKeyboardFocus(); return; }
+        if (e.id == backId) { folder.remove (folder.size() - 1); refilter(); search.grabKeyboardFocus(); return; }
+        const int id = e.id;
         juce::Component::SafePointer<juce::Component> box (findParentComponentOfClass<juce::CallOutBox>());
         pick (id);
         if (box != nullptr) if (auto* c = dynamic_cast<juce::CallOutBox*> (box.getComponent())) c->dismiss();
@@ -545,9 +572,16 @@ private:
         if (row >= (int) shown.size()) return;
         if (selected) { g.setColour (palette::accent.withAlpha (0.35f)); g.fillRect (0, 0, w, h); }
         auto& e = shown[(size_t) row];
-        g.setFont (uiFont (12.5f));
+        g.setFont (uiFont (12.5f, e.id == folderId));
         g.setColour (palette::text);
         auto r = juce::Rectangle<int> (0, 0, w, h).reduced (8, 0);
+        if (e.id == folderId)
+        {
+            g.drawText (e.text, r, juce::Justification::centredLeft, true);
+            g.setColour (palette::textDim);
+            g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb6")), r, juce::Justification::centredRight);
+            return;
+        }
         if (e.group.isNotEmpty())
         {
             g.setColour (palette::textDim);
@@ -568,6 +602,7 @@ private:
     bool keyPressed (const juce::KeyPress& k) override { return list.keyPressed (k); }
     std::function<void (int)> pick;
     juce::String pasteLabel;
+    juce::StringArray folder;   // the folder being browsed while the search box is empty
     std::vector<Entry> all, shown;
     juce::TextEditor search;
     juce::ListBox list;

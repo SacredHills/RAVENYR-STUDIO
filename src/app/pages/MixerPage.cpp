@@ -29,8 +29,11 @@ namespace
 class ChannelPanel final : public juce::Component, private juce::Timer
 {
 public:
-    ChannelPanel (SessionController& s, ProjectDocument& d, juce::ValueTree t) : session (s), doc (d), track (t)
+    ChannelPanel (SessionController& s, ProjectDocument& d, juce::ValueTree t, LevelMeter& lm) : session (s), doc (d), track (t), meterView (lm, false)
     {
+        addAndMakeVisible (meterView);
+        addPluginButton.onClick = [this] { session.showAddInsertMenu (track, &addPluginButton); };
+        addAndMakeVisible (addPluginButton);
         setupSlider (volume, -60.0, 6.0, 0.1, " dB", 0.0);
         setupSlider (pan, -1.0, 1.0, 0.01, "", 0.0);
         setupSlider (drive, 0.0, 1.0, 0.01, "", 0.0);
@@ -55,7 +58,7 @@ public:
         addAndMakeVisible (outputButton);
         setSize (380, 400);
         refresh (true);
-        startTimerHz (5);
+        startTimerHz (30);
     }
     ~ChannelPanel() override { if (dragging) { session.setMixDragging (false); session.setSendDragging (false); session.setDriveDragging (false); } }
     void paint (juce::Graphics& g) override
@@ -96,15 +99,35 @@ private:
         {
             open.setButtonText (rig::insertNode (owner.track, slot)[rig::ids::name].toString());
             open.onClick = [this] { owner.session.openInsert (owner.track, index); };
-            lamp.onClick = [this] { owner.session.toggleInsertBypass (owner.track, index); };
-            lamp.setToggleState (! (bool) rig::insertNode (owner.track, slot)[rig::ids::bypass], juce::dontSendNotification);
+            lamp.onClick = [this] { owner.session.toggleInsertBypass (owner.track, index); update(); };
+            lamp.setColour (juce::TextButton::buttonOnColourId, palette::good);
+            lamp.setTooltip ("Plugin on / off");
+            remove.setTooltip ("Remove this plugin");
+            remove.onClick = [this] {
+                auto t = owner.track; const int i = index;
+                juce::MessageManager::callAsync ([panel = juce::Component::SafePointer<ChannelPanel> (&owner), t, i]() mutable {
+                    if (panel == nullptr) return;
+                    panel->doc.undo().beginNewTransaction ("Remove plugin");
+                    rig::removeInsert (t, i, &panel->doc.undo());
+                    panel->refresh (true);
+                });
+            };
+            update();
             addAndMakeVisible (open);
             addAndMakeVisible (lamp);
+            addAndMakeVisible (remove);
         }
-        void resized() override { auto r = getLocalBounds(); lamp.setBounds (r.removeFromRight (40).reduced (1)); open.setBounds (r.reduced (1)); }
+        void update() { lamp.setToggleState (! (bool) rig::insertNode (owner.track, index)[rig::ids::bypass], juce::dontSendNotification); }
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            remove.setBounds (r.removeFromRight (26).reduced (1));
+            lamp.setBounds (r.removeFromRight (40).reduced (1));
+            open.setBounds (r.reduced (1));
+        }
         ChannelPanel& owner;
         int index;
-        juce::TextButton open, lamp { "on" };
+        juce::TextButton open, lamp { "on" }, remove { "x" };
     };
     struct SendRow : juce::Component
     {
@@ -121,7 +144,7 @@ private:
             addAndMakeVisible (level);
             pre.setClickingTogglesState (true);
             pre.setToggleState ((bool) send[ids::pre], juce::dontSendNotification);
-            pre.setTooltip ("Pre-fader: the send ignores this track's fader");
+            pre.setTooltip ("P = pre-fader: the send level ignores this track's fader (lit = pre-fader, off = post-fader)");
             pre.onClick = [this] { owner.doc.undo().beginNewTransaction ("Send pre/post"); send.setProperty (ids::pre, pre.getToggleState(), &owner.doc.undo()); };
             addAndMakeVisible (pre);
             remove.setTooltip ("Remove this send");
@@ -170,9 +193,12 @@ private:
         int ni = rig::numInserts (track), ns = 0;
         for (auto c : track) ns += c.hasType (ids::SEND) ? 1 : 0;
         if (force || ni != nInserts || ns != nSends) rebuild();
+        else for (auto* r : inserts) r->update();
     }
     void timerCallback() override
     {
+        meterView.tick();
+        if (++frame % 6 != 0) return;
         if (! track.getParent().isValid())   // the track was deleted or the project closed: the window goes too
         {
             stopTimer();
@@ -205,6 +231,8 @@ private:
         row (volume, "Volume");
         row (pan, "Pan");
         row (drive, "Drive");
+        row (meterView, "Level");
+        meterView.setBounds (meterView.getBounds().withSizeKeepingCentre (meterView.getWidth(), 12));
         {
             auto r = juce::Rectangle<int> (12, y, getWidth() - 24, 24);
             const int w = r.getWidth() / 3;
@@ -217,7 +245,8 @@ private:
         noInsertsY = y;
         if (nInserts == 0) y += 26;
         for (auto* r : inserts) { r->setBounds (12, y, getWidth() - 24, 24); y += 26; }
-        y += 6;
+        addPluginButton.setBounds (12, y + 2, 170, 24);
+        y += 36;
         section ("SENDS");
         noSendsY = y;
         if (nSends == 0) y += 26;
@@ -238,6 +267,10 @@ private:
     juce::OwnedArray<InsertRow> inserts;
     juce::OwnedArray<SendRow> sends;
     std::vector<Text> sectionLabels, rowLabels;
+    juce::TooltipWindow tooltips { this, 400 };   // hovering the P, x and on buttons explains them
+    MeterView meterView;
+    juce::TextButton addPluginButton { "+ Plugin" };
+    int frame = 0;
     int nInserts = -1, nSends = -1, noSendsY = 0, noInsertsY = 0;
     bool dragging = false, updating = false;
 };
@@ -246,19 +279,19 @@ private:
 class ChannelWindow final : public juce::DocumentWindow
 {
 public:
-    static void show (SessionController& s, ProjectDocument& d, juce::ValueTree t)
+    static void show (SessionController& s, ProjectDocument& d, juce::ValueTree t, LevelMeter& lm)
     {
         static std::map<juce::String, juce::Component::SafePointer<ChannelWindow>> open;
         auto& slot = open[t[ids::id].toString()];
         if (slot != nullptr) { slot->toFront (true); return; }
-        slot = new ChannelWindow (s, d, t);
+        slot = new ChannelWindow (s, d, t, lm);
     }
 private:
-    ChannelWindow (SessionController& s, ProjectDocument& d, juce::ValueTree t)
+    ChannelWindow (SessionController& s, ProjectDocument& d, juce::ValueTree t, LevelMeter& lm)
         : juce::DocumentWindow ("Channel settings  -  " + t[ids::name].toString(), palette::panel, juce::DocumentWindow::closeButton)
     {
         setUsingNativeTitleBar (true);
-        setContentOwned (new ChannelPanel (s, d, t), true);
+        setContentOwned (new ChannelPanel (s, d, t, lm), true);
         setResizable (false, false);
         setAlwaysOnTop (true);
         centreAroundComponent (nullptr, getWidth(), getHeight());
@@ -390,7 +423,7 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     fxButton.setWantsKeyboardFocus (false);
     fxButton.setTooltip ("Channel settings: volume, pan, phase, inserts, sends and output of this track");
     fxButton.onClick = [this] {
-        ChannelWindow::show (session, doc, track);
+        ChannelWindow::show (session, doc, track, host.engine.trackMeters[(size_t) juce::jlimit (0, maxTracks - 1, slot)]);
     };
     addAndMakeVisible (fxButton);
     addAndMakeVisible (insertGrip);
@@ -407,12 +440,12 @@ ChannelStrip::ChannelStrip (ProjectDocument& d, EngineHost& h, SessionController
     sendView.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, palette::well);
     sendView.setInterceptsMouseClicks (false, true);
     addAndMakeVisible (sendView);
-    insertList.setTooltip ("Plugins on this track (after its NAM amp, before the fader). Click a plugin to open it, right-click for more.");
     insertView.setViewedComponent (&insertList, false);
     insertView.setInterceptsMouseClicks (false, true);   // the empty part of the view belongs to the strip
     insertView.setVisible (false);   // the rack above the strip shows the plugins
     insertView.setScrollBarsShown (true, false);
     insertView.setScrollBarThickness (8);
+    insertView.getVerticalScrollBar().setLookAndFeel (&slimScrollbars);
     insertView.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, palette::textDim.withAlpha (0.85f));   // clearly visible against the plugin rows
     insertView.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, palette::well);
     session.rigs().statusChanged.addChangeListener (this);
