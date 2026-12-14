@@ -1224,7 +1224,7 @@ void paintRackFace (juce::Graphics& g, juce::Rectangle<int> bounds, juce::Colour
 /** The compact version of a built-in's editor that lives inside a mixer rack slot, styled as a rack unit: faceplate,
     engraved name, preset menu and A/B, and the plugin's knobs. It fills whatever size the rack gives it. Edits are
     reported (state before / after) so the host can undo them. */
-class RackPanel final : public juce::Component, private juce::AudioProcessorParameter::Listener
+class RackPanel final : public juce::Component, private juce::AudioProcessorParameter::Listener, private juce::Timer
 {
 public:
     using EditFn = std::function<void (const juce::MemoryBlock&, const juce::MemoryBlock&)>;
@@ -1236,6 +1236,35 @@ public:
              : id == "fretforge:limiter" ? juce::Colour (0xff2a1c22) : id == "fretforge:reverb" ? juce::Colour (0xff1b2926)
              : id == "fretforge:delay" ? juce::Colour (0xff232233) : id == "fretforge:chorus" ? juce::Colour (0xff29281c) : juce::Colour (0xff202020);
         ssl = dynamic_cast<SslEq*> (&b) != nullptr;
+        nam = dynamic_cast<NamAmp*> (&b);
+        if (nam != nullptr)
+        {
+            face = juce::Colour (0xff23262b);
+            for (int k = 0; k < namamp::numFiles; ++k)
+            {
+                auto& r = namRows[(size_t) k];
+                r.title.setText (k == 0 ? "AMP" : "CAB", juce::dontSendNotification);
+                r.title.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+                r.title.setColour (juce::Label::textColourId, juce::Colours::white);
+                r.name.setFont (juce::Font (juce::FontOptions (11.0f)));
+                r.name.setMinimumHorizontalScale (0.7f);
+                r.load.setButtonText ("Load");
+                r.browse.setButtonText ("T3K");
+                r.browse.setTooltip ("Browse TONE3000");
+                r.clear.setButtonText ("x");
+                r.clear.setTooltip ("Remove it");
+                r.load.onClick = [this, k] { chooseNamFile (k); };
+                r.clear.onClick = [this, k] { setNamFile (k, juce::File()); };
+                r.browse.onClick = [this, k] {
+                    if (! tone3000Browser()) return;
+                    juce::Component::SafePointer<RackPanel> self (this);
+                    tone3000Browser() (k != 0, [self] (const juce::File& f, bool isIr) { if (self != nullptr) self->setNamFile (isIr ? 1 : 0, f); });
+                };
+                for (auto* c : std::initializer_list<juce::Component*> { &r.title, &r.name, &r.load, &r.browse, &r.clear }) addAndMakeVisible (*c);
+            }
+            refreshNamRows();
+            startTimerHz (10);
+        }
         if (auto* lim = dynamic_cast<Limiter*> (&b))   // knobs down the left, the meter up the right
         {
             sideMeter = std::make_unique<GrBar> (lim->grDb, 12.0f, false);
@@ -1281,6 +1310,7 @@ public:
 
     ~RackPanel() override
     {
+        stopTimer();
         for (auto* p : proc.getParameters()) p->removeListener (this);
         knobs.clear();
     }
@@ -1298,7 +1328,25 @@ public:
         titleArea.removeFromRight (50);
         r.removeFromTop (4);
         if (presetBox.isVisible()) { presetBox.setBounds (r.removeFromTop (22)); r.removeFromTop (5); }
+        if (nam != nullptr)   // the amp and cab loaders sit at the bottom
+        {
+            for (int k = namamp::numFiles - 1; k >= 0; --k)
+            {
+                auto row = r.removeFromBottom (namRowH);
+                auto& n = namRows[(size_t) k];
+                n.title.setBounds (row.removeFromTop (14));
+                n.name.setBounds (row.removeFromTop (15));
+                row.removeFromTop (1);
+                n.clear.setBounds (row.removeFromRight (22));
+                if (tone3000Browser()) { row.removeFromRight (2); n.browse.setBounds (row.removeFromRight (34)); n.browse.setVisible (true); }
+                else n.browse.setVisible (false);
+                row.removeFromRight (2);
+                n.load.setBounds (row);
+                r.removeFromBottom (3);
+            }
+        }
         int cols = juce::jlimit (2, 6, r.getWidth() / 46);
+        if (nam != nullptr) cols = 3;
         if (sideMeter != nullptr)
         {
             sideMeter->setBounds (r.removeFromRight (30));
@@ -1351,13 +1399,13 @@ private:
         std::unique_ptr<juce::ButtonParameterAttachment> buttonAttach;
     };
 
-    void addKnob (juce::RangedAudioParameter* rp, juce::Colour cap = juce::Colour())
+    void addKnob (juce::RangedAudioParameter* rp, juce::Colour cap = juce::Colour(), const juce::String& labelText = {})
     {
         if (rp == nullptr) return;
         auto k = std::make_unique<Knob>();
-        k->label.setText (rp->getName (14).toUpperCase(), juce::dontSendNotification);
+        k->label.setText ((labelText.isNotEmpty() ? labelText : rp->getName (14)).toUpperCase(), juce::dontSendNotification);
         k->label.setJustificationType (juce::Justification::centred);
-        k->label.setColour (juce::Label::textColourId, juce::Colour (0xffc8c8c8));
+        k->label.setColour (juce::Label::textColourId, nam != nullptr ? juce::Colours::white : juce::Colour (0xffc8c8c8));
         k->label.setLookAndFeel (&lnf);
         if (auto* cp = dynamic_cast<juce::AudioParameterChoice*> (rp))
         {
@@ -1368,7 +1416,7 @@ private:
         }
         else if (auto* bp = dynamic_cast<juce::AudioParameterBool*> (rp))
         {
-            k->toggle.setButtonText (rp->getName (14));
+            k->toggle.setButtonText (labelText.isNotEmpty() ? labelText : rp->getName (14));
             k->toggle.setClickingTogglesState (true);
             k->toggle.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd8d8d8));
             k->toggle.setColour (juce::TextButton::textColourOnId, col::bg);
@@ -1381,8 +1429,8 @@ private:
             k->slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
             k->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f, juce::MathConstants<float>::pi * 2.8f, true);
             k->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 14);
-            k->slider.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xffffb347));
-            k->slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xffffc46b));
+            k->slider.setColour (juce::Slider::rotarySliderFillColourId, nam != nullptr ? juce::Colour (0xffe6e8ec) : juce::Colour (0xffffb347));   // the NAM amp's own look has no orange
+            k->slider.setColour (juce::Slider::textBoxTextColourId, nam != nullptr ? juce::Colours::white : juce::Colour (0xffffc46b));
             k->slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff060606));
             k->slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colour (0xff3a3a3a));
             if (! cap.isTransparent()) k->slider.getProperties().set ("cap", (int) cap.getARGB());
@@ -1410,9 +1458,59 @@ private:
             for (auto& it : items)
                 addKnob (dynamic_cast<juce::RangedAudioParameter*> (proc.state.getParameter (it.id)), juce::Colour (it.colour));
         }
+        else if (nam != nullptr)   // just what you reach for: the capture and cabinet have their own loaders below
+        {
+            using namespace ff::rig;
+            const auto prm = [this] (int id) { return dynamic_cast<juce::RangedAudioParameter*> (proc.state.getParameter (ff::rig::info (id).id)); };
+            addKnob (prm (inGain), {}, "Input");        addKnob (prm (gateThresh), {}, "Gate");     addKnob (prm (bass), {}, "Bass");
+            addKnob (prm (mid), {}, "Mid");             addKnob (prm (treble), {}, "Treble");       addKnob (prm (presence), {}, "Presence");
+            addKnob (prm (gateOn), {}, "Gate on");      addKnob (prm (namLight), {}, "Light");      addKnob (prm (namNormalize), {}, "Norm");
+        }
         else
             for (auto* p : proc.getParameters())
                 addKnob (dynamic_cast<juce::RangedAudioParameter*> (p));
+    }
+
+    // ---- the NAM amp's capture / cabinet loaders
+    struct NamRow { juce::Label title, name; juce::TextButton load, browse, clear; };
+    static constexpr int namRowH = 52;
+    void refreshNamRows()
+    {
+        if (nam == nullptr) return;
+        for (int k = 0; k < namamp::numFiles; ++k)
+        {
+            auto& r = namRows[(size_t) k];
+            const auto st = nam->fileStatus (k);
+            const juce::String text = st.path.isEmpty() ? "None loaded" : st.error.isNotEmpty() ? st.error : st.name + (st.loading ? "  ..." : "");
+            if (r.name.getText() != text) r.name.setText (text, juce::dontSendNotification);
+            r.name.setColour (juce::Label::textColourId, st.error.isNotEmpty() ? juce::Colour (0xffff6b5e) : juce::Colours::white);
+            r.clear.setEnabled (st.path.isNotEmpty());
+            const bool t3k = static_cast<bool> (tone3000Browser());
+            if (r.browse.isVisible() != t3k) resized();
+        }
+    }
+    void timerCallback() override { refreshNamRows(); }
+    void setNamFile (int kind, const juce::File& f)
+    {
+        juce::MemoryBlock before, after;
+        proc.getStateInformation (before);   // the loaded file is part of the state, so this is one undo step
+        nam->setFile (kind, f);
+        proc.getStateInformation (after);
+        report (before, after);
+        refreshNamRows();
+    }
+    void chooseNamFile (int kind)
+    {
+        static juce::File folder = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+        namChooser = std::make_shared<juce::FileChooser> (kind == 0 ? "Choose a NAM capture" : "Choose a cabinet impulse response", folder,
+                                                          kind == 0 ? "*.nam" : "*.wav;*.aif;*.aiff;*.flac");
+        juce::Component::SafePointer<RackPanel> self (this);
+        namChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [self, kind] (const juce::FileChooser& fc) {
+            const auto f = fc.getResult();
+            if (f == juce::File() || self == nullptr) return;
+            folder = f.getParentDirectory();
+            self->setNamFile (kind, f);
+        });
     }
 
     void report (const juce::MemoryBlock& before, const juce::MemoryBlock& after)
@@ -1455,6 +1553,9 @@ private:
     Base& proc;
     EditFn onEdit;
     bool ssl = false;
+    NamAmp* nam = nullptr;
+    std::array<NamRow, 2> namRows;
+    std::shared_ptr<juce::FileChooser> namChooser;
     juce::Colour face;
     juce::Rectangle<int> titleArea;
     juce::ComboBox presetBox;
@@ -1970,7 +2071,7 @@ Tone3000Browser& tone3000Browser()
 bool hasRackPanel (const juce::String& id)
 {
     return id == "fretforge:eq" || id == "fretforge:ssleq" || id == "fretforge:comp" || id == "fretforge:limiter" || id == "fretforge:reverb"
-        || id == "fretforge:delay" || id == "fretforge:chorus";
+        || id == "fretforge:delay" || id == "fretforge:chorus" || id == "fretforge:nam";
 }
 
 bool hasRackPanelForDescription (const juce::String& descXml)
