@@ -444,13 +444,17 @@ void TrackHeader::resized()
         name.setBounds (r.withTrimmedLeft (22));
         return;
     }
-    auto top = r.removeFromTop (24);
+    const bool compact = getHeight() < 66;   // a skinny track keeps only its name and the four buttons
+    for (auto* c : std::initializer_list<juce::Component*> { &pan, &route, &laneButton, &channels, &input, &gain }) c->setVisible (! compact);
+    if (compact) r = getLocalBounds().reduced (10, 2).withTrimmedRight (6);
+    auto top = r.removeFromTop (compact ? juce::jmin (24, r.getHeight()) : 24);
     const int bw = 24;
     solo.setBounds (top.removeFromRight (bw).reduced (1));
     mute.setBounds (top.removeFromRight (bw).reduced (1));
     mon.setBounds (top.removeFromRight (bw).reduced (1));
     arm.setBounds (top.removeFromRight (bw).reduced (1));
     name.setBounds (top.withTrimmedRight (4));
+    if (compact) return;
     r.removeFromTop (6);
     auto row = r.removeFromTop (24);
     pan.setBounds (row.removeFromRight (26));
@@ -506,7 +510,8 @@ void TrackHeader::mouseDrag (const juce::MouseEvent& e)
 {
     if (resizingTrack)
     {
-        const int h = juce::jlimit (ArrangeGeometry::minTrackHeight, ArrangeGeometry::maxTrackHeight, resizeStartH + e.getDistanceFromDragStartY());
+        const int shown = juce::jlimit (ArrangeGeometry::minTrackHeight, ArrangeGeometry::maxTrackHeight, resizeStartH + e.getDistanceFromDragStartY());
+        const int h = juce::jlimit (ArrangeGeometry::minTrackHeight, ArrangeGeometry::maxTrackHeight, juce::roundToInt (shown / owner.trackScale));   // stored before the height slider's factor
         // with several tracks selected (Studio One style) they all take the new height
         auto targets = owner.session.isTrackSelected (track) ? owner.session.selectedTracks : juce::Array<juce::ValueTree> { track };
         for (auto t : targets) t.setProperty (ArrangeView::laneHeightId, h, nullptr);
@@ -2508,6 +2513,18 @@ ArrangeView::ArrangeView (ProjectDocument& d, EngineHost& h, SessionController& 
         zoom (std::exp (zoomSlider.getValue()) / geo.pixelsPerSecond);
     };
     addAndMakeVisible (zoomSlider);
+    trackScale = juce::jlimit (0.3, 1.5, settings.getDoubleValue ("trackHeightScale", 1.0));
+    heightSlider.setTooltip ("Track height: drag down for skinnier tracks (double-click to reset)");
+    heightSlider.setRange (0.3, 1.5, 0.01);
+    heightSlider.setDoubleClickReturnValue (true, 1.0);
+    heightSlider.setWantsKeyboardFocus (false);
+    heightSlider.setValue (trackScale, juce::dontSendNotification);
+    heightSlider.onValueChange = [this] {
+        trackScale = heightSlider.getValue();
+        settings.setValue ("trackHeightScale", trackScale);
+        layoutHeaders(); updateScrollBars(); repaintAll();
+    };
+    addAndMakeVisible (heightSlider);
     fitButton.onClick = [this] { zoomToFit(); };
     for (juce::Button* b : { (juce::Button*) &addTrackButton, (juce::Button*) &importButton, (juce::Button*) &fitButton })
     {
@@ -2682,7 +2699,8 @@ void ArrangeView::refreshHeights()
         const int h = (int) tr[laneHeightId];
         geo.heights[(size_t) i] = isFolder (tr) ? folderHeight
                                 : session.isHiddenByFolder (tr) ? 0   // inside a collapsed folder
-                                : h > 0 ? juce::jlimit (ArrangeGeometry::minTrackHeight, ArrangeGeometry::maxTrackHeight, h) : geo.trackHeight;
+                                : juce::jlimit (ArrangeGeometry::minTrackHeight, ArrangeGeometry::maxTrackHeight,
+                                                juce::roundToInt ((double) (h > 0 ? h : geo.trackHeight) * trackScale));
     }
 }
 
@@ -3011,7 +3029,9 @@ void ArrangeView::resized()
         masterHeader.setBounds (mrow.removeFromLeft (headerWidth));
         masterLane.setBounds (mrow.withTrimmedRight (12));
     }
-    vScroll.setBounds (r.removeFromRight (12));
+    auto vcol = r.removeFromRight (12);
+    heightSlider.setBounds (vcol.removeFromBottom (juce::jmin (72, vcol.getHeight() / 3)));   // below the vertical scroll bar, like the zoom slider by the horizontal one
+    vScroll.setBounds (vcol);
     headerHolder.setBounds (r.removeFromLeft (headerWidth));
     canvas.setBounds (r);
     updateScrollBars();

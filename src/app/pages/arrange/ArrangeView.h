@@ -25,7 +25,7 @@ struct ArrangeGeometry
     int scrollY = 0;             // pixels
     int trackHeight = 96;        // default; each track can be taller or shorter (TRACK laneHeight, drag a header's bottom edge)
     std::vector<int> heights;    // per track, refreshed by the view
-    static constexpr int minTrackHeight = 66, maxTrackHeight = 480;
+    static constexpr int minTrackHeight = 30, maxTrackHeight = 480;   // a track shorter than 66 shows a one-row header
     int heightOf (int i) const { return i >= 0 && i < (int) heights.size() ? heights[(size_t) i] : trackHeight; }
     int topOf (int i) const      // content y (before scrolling)
     {
@@ -396,6 +396,10 @@ private:
     } headerHolder;
     juce::OwnedArray<TrackHeader> headers;
     juce::ScrollBar hScroll { false }, vScroll { true };
+public:
+    double trackScale = 1.0;   // every track's height is multiplied by this (the slider under the vertical scroll bar)
+private:
+    juce::Slider heightSlider { juce::Slider::LinearVertical, juce::Slider::NoTextBox };   // skinnier ... taller tracks
     bool updatingZoomSlider = false;
     juce::Slider zoomSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };   // zoom out ... in (logarithmic), bottom-right corner
     ContextButton addTrackButton { "+ Track" };
