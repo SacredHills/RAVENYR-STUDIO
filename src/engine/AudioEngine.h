@@ -184,7 +184,7 @@ private:
     std::atomic<int> blockSize { 0 };
 
     // audio-thread state
-    bool playing = false, practiceRunning = false, wasRecording = false;
+    bool playing = false, practiceRunning = false, wasRecording = false, clickWasOn = false;
     juce::int64 pos = 0, countInRemaining = 0;
     juce::SmoothedValue<float> smoothedGain;
     std::vector<float> scratchL, scratchR, silence, liveL, liveR;

@@ -654,6 +654,16 @@ void AudioEngine::process (const float* const* inputs, int numInputs, float* con
         drumSynth.allNotesOff(); drumInstPanic = true;
     }
 
+    // the click is only run while it is on, so switching it on during playback must put it on the beat the song is at now
+    // (it would otherwise continue from wherever it stopped, off time)
+    const bool clickOn = clickWhilePlaying.load();
+    if (playing && clickOn && ! clickWasOn && countInRemaining == 0)
+    {
+        metronome.resetAtBeat (beatsAt (pos));
+        mapNeedsSeek = true;
+    }
+    clickWasOn = clickOn;
+
     const bool practice = practiceMetronome.load();
     if (practice && ! practiceRunning && ! playing)
         metronome.reset();

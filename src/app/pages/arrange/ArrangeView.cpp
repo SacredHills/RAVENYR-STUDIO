@@ -1967,6 +1967,7 @@ void TimelineCanvas::mouseMove (const juce::MouseEvent& e)
             if (hp >= 0) ht = ti;
         }
         if (ht != autoHoverTrack || hp != autoHoverPoint) { autoHoverTrack = ht; autoHoverPoint = hp; repaint(); }
+        setMouseCursor (ti >= 0 && ti < owner.numTracks() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);   // the pointing finger over the lanes
         return;
     }
     auto clip = clipAt (owner, e.position);

@@ -84,6 +84,28 @@ struct AudioEngineTests : juce::UnitTest
             expect (e.inputMeter.clipped.load());
         }
 
+        beginTest ("switching the click on during playback puts it on the beat the song is at");
+        {
+            ff::AudioEngine e;
+            e.prepare (48000.0, n);
+            e.setTempo (120.0);   // a beat every 24000 samples
+            e.play();
+            runBlocks (e, 50, n, in, l, r);   // 12800 samples in: mid-beat, click still off
+            expectEquals (lastPeak, 0.0f);
+            e.clickWhilePlaying = true;
+            juce::int64 firstClick = -1;
+            for (int b = 0; b < 60 && firstClick < 0; ++b)
+            {
+                const float* ins[1] = { in.data() };
+                float* outs[2] = { l.data(), r.data() };
+                const auto start = e.getPositionSamples();
+                e.process (ins, 1, outs, 2, n);
+                for (int i = 0; i < n && firstClick < 0; ++i)
+                    if (std::abs (l[(size_t) i]) > 0.05f) firstClick = start + i;
+            }
+            expect (firstClick >= 23990 && firstClick <= 24100, "first click at " + juce::String (firstClick));
+        }
+
         beginTest ("practice metronome runs with transport stopped");
         {
             ff::AudioEngine e;
