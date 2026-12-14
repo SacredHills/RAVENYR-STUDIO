@@ -220,6 +220,7 @@ target_sources(Ravenyr PRIVATE
     src/app/pages/TunerPanel.cpp
     src/app/pages/MetronomePanel.cpp
     src/app/pages/MixerPage.cpp
+    src/app/pages/GenericPluginPanel.cpp
     src/app/pages/SettingsPage.cpp
     src/app/pages/MilestonePage.cpp)
 

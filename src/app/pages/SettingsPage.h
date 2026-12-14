@@ -32,6 +32,7 @@ private:
     juce::Slider backupsSlider;
     juce::TextButton revealLogs { "Show log folder" };
     juce::ToggleButton mcpToggle { "Let an AI assistant use this project (MCP server)" };
+    juce::ToggleButton genericPanelToggle { "Knob panels for third-party plugins in the mixer racks (built from the plugin's own parameters)" };
     juce::Label mcpStatus;
     juce::Rectangle<int> audioBox, appBox, welcomeBox;
     bool welcome = false;

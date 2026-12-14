@@ -49,6 +49,7 @@ public:
     RackView (SessionController& s, juce::ValueTree t);
     ~RackView() override;
     static constexpr int slotH = 26;
+    static inline bool genericPanels = true;   // third-party plugins expand into a knob panel built from their parameters (Settings)
     void resized() override;
     void paint (juce::Graphics&) override;
     void tick();   // the mixer's timer: follows plugins being added / removed / loading
@@ -98,6 +99,7 @@ private:
     void rebuild();
     juce::String makeSignature() const;
     bool isBuiltIn (int index) const;
+    bool hasPanel (int index) const;   // a built-in's own panel, or the generic knob panel of a loaded third-party plugin
     const Row* rowAt (int y) const;
     void paintContent (juce::Graphics&);
     void contentDrag (const juce::MouseEvent&);

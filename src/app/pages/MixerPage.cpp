@@ -1,4 +1,5 @@
 #include "MixerPage.h"
+#include "GenericPluginPanel.h"
 #include "core/Automation.h"
 #include "core/Timeline.h"
 #include "core/ProjectFile.h"
@@ -654,16 +655,24 @@ bool RackView::isBuiltIn (int index) const
     return ff::fx::builtin::hasRackPanelForDescription (rig::insertNode (track, index)[rig::ids::desc].toString());
 }
 
+bool RackView::hasPanel (int index) const
+{
+    if (isBuiltIn (index)) return true;
+    if (! genericPanels) return false;
+    const auto p = session.rigs().insertPlugin (track, index);
+    return p != nullptr && ! p->getParameters().isEmpty();
+}
+
 juce::String RackView::makeSignature() const
 {
     juce::String sig (session.trackHasRig (track) ? "A" + juce::String (session.ampBypassed (track) ? 1 : 0) : "-");
-    sig << "|" << vp.getHeight() << "|" << expanded << "|" << (session.plugins != nullptr ? 1 : 0);
+    sig << "|" << vp.getHeight() << "|" << expanded << "|" << (session.plugins != nullptr ? 1 : 0) << (genericPanels ? "g" : "");
     for (int i = 0, n = rig::numInserts (track); i < n; ++i)
     {
         const auto node = rig::insertNode (track, i);
         const auto st = session.rigs().insertStatus (track, i);
         sig << "|" << node[rig::ids::name].toString() << ((bool) node[rig::ids::bypass] ? 1 : 0) << (st.loaded ? 1 : 0) << (st.loading ? 1 : 0)
-            << (st.error.isNotEmpty() ? 1 : 0) << (isBuiltIn (i) ? 1 : 0);
+            << (st.error.isNotEmpty() ? 1 : 0) << (isBuiltIn (i) ? 1 : 0) << (hasPanel (i) ? 1 : 0);
     }
     return sig;
 }
@@ -708,7 +717,7 @@ void RackView::rebuild()
     expanded = -1;
     for (int i = 0; i < n && expandedNode.isValid(); ++i)
         if (rig::insertNode (track, i) == expandedNode) expanded = i;
-    if (expanded < 0 || ! isBuiltIn (expanded)) { expanded = -1; expandedNode = {}; }
+    if (expanded < 0 || ! hasPanel (expanded)) { expanded = -1; expandedNode = {}; }
     if (expanded >= 0 && ! session.rigs().insertStatus (track, expanded).loaded) { /* keep: it opens once loaded */ }
     for (int i = 0; i < n; ++i)   // saved with the project, so it comes back open
         if (auto node = rig::insertNode (track, i); node.isValid() && (int) node.getProperty (timeline::ids::rackOpen, 0) != (i == expanded ? 1 : 0))
@@ -725,6 +734,10 @@ void RackView::rebuild()
             panel = ff::fx::builtin::createRackPanel (*plugin, [this, weak] (const juce::MemoryBlock& before, const juce::MemoryBlock& after) {
                 if (auto p = weak.lock()) session.recordPluginEdit (track, expanded, p, before, after);
             });
+            if (panel == nullptr && genericPanels)
+                panel = std::make_unique<ff::GenericPluginPanel> (*plugin, [this, weak] (const juce::MemoryBlock& before, const juce::MemoryBlock& after) {
+                    if (auto p = weak.lock()) session.recordPluginEdit (track, expanded, p, before, after);
+                });
             if (panel != nullptr) content.addAndMakeVisible (*panel);
         }
     }
@@ -779,7 +792,7 @@ void RackView::drawRowHeader (juce::Graphics& g, const Row& row, int w)
         g.drawText (row.kind == 3 ? "+ Preset" : "+ Add plugin", r, juce::Justification::centred);
         return;
     }
-    bool bypassed, builtIn = false, isOpen = false, failed = false, loading = false, loaded = true;
+    bool bypassed, builtIn = false, hasPanelRow = false, isOpen = false, failed = false, loading = false, loaded = true;
     juce::String name;
     if (row.kind == 0)
     {
@@ -793,6 +806,7 @@ void RackView::drawRowHeader (juce::Graphics& g, const Row& row, int w)
         bypassed = (bool) node[rig::ids::bypass];
         name = node[rig::ids::name].toString();
         builtIn = isBuiltIn (row.index);
+        hasPanelRow = hasPanel (row.index);
         isOpen = row.index == expanded;
         failed = st.error.isNotEmpty();
         loading = st.loading;
@@ -819,16 +833,7 @@ void RackView::drawRowHeader (juce::Graphics& g, const Row& row, int w)
         g.drawArrow (juce::Line<float> (win.getCentreX() - 1.0f, win.getCentreY() + 1.0f, win.getRight(), win.getY()), 1.6f, 4.5f, 4.5f);
     }
     auto left = r.reduced (4.0f, 0.0f);
-    if (builtIn)
-    {
-        auto c = left.removeFromLeft (14.0f).withSizeKeepingCentre (8.0f, 8.0f);
-        juce::Path tri;
-        if (isOpen) tri.addTriangle (c.getX(), c.getY() + 1.0f, c.getRight(), c.getY() + 1.0f, c.getCentreX(), c.getBottom());
-        else tri.addTriangle (c.getX() + 1.0f, c.getY(), c.getX() + 1.0f, c.getBottom(), c.getRight(), c.getCentreY());
-        g.setColour (palette::textDim);
-        g.fillPath (tri);
-    }
-    else if (row.kind == 1)
+    if (row.kind == 1 && ! builtIn)
     {
         auto tag = left.removeFromRight (30.0f).withSizeKeepingCentre (28.0f, 12.0f);
         g.setColour (palette::outline.brighter (0.2f));
@@ -836,6 +841,15 @@ void RackView::drawRowHeader (juce::Graphics& g, const Row& row, int w)
         g.setColour (palette::textDim);
         g.setFont (uiFont (8.5f, true));
         g.drawText ("VST3", tag, juce::Justification::centred);
+    }
+    if (hasPanelRow)
+    {
+        auto c = left.removeFromLeft (14.0f).withSizeKeepingCentre (8.0f, 8.0f);
+        juce::Path tri;
+        if (isOpen) tri.addTriangle (c.getX(), c.getY() + 1.0f, c.getRight(), c.getY() + 1.0f, c.getCentreX(), c.getBottom());
+        else tri.addTriangle (c.getX() + 1.0f, c.getY(), c.getX() + 1.0f, c.getBottom(), c.getRight(), c.getCentreY());
+        g.setColour (palette::textDim);
+        g.fillPath (tri);
     }
     g.setColour (bypassed ? palette::textDim : palette::text);
     g.setFont (uiFont (11.0f, ! bypassed));
@@ -909,7 +923,7 @@ void RackView::contentUp (const juce::MouseEvent& e)
     const int i = row->index;
     if (e.mods.isPopupMenu()) { session.showInsertMenu (track, i, this); return; }
     if (onLed) { session.toggleInsertBypass (track, i); return; }
-    if (onOpen || ! isBuiltIn (i)) { session.openInsert (track, i); return; }
+    if (onOpen || ! hasPanel (i)) { session.openInsert (track, i); return; }
     expanded = expanded == i ? -1 : i;   // a built-in expands in the rack (one at a time)
     expandedNode = expanded >= 0 ? rig::insertNode (track, i) : juce::ValueTree();
     signature = makeSignature();
@@ -1648,6 +1662,7 @@ void MiniMixer::timerCallback()
 MixerPage::MixerPage (EngineHost& h, ProjectDocument& d, SessionController& sc, juce::PropertiesFile& s)
     : host (h), doc (d), session (sc), settings (s), meterL (h.engine.outputMeterL), meterR (h.engine.outputMeterR)
 {
+    RackView::genericPanels = settings.getBoolValue ("genericPluginPanels", true);
     setupFader (fader);
     fader.onValueChange = [this] {
         const double db = fader.getValue();

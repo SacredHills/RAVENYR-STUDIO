@@ -1,4 +1,5 @@
 #include "SettingsPage.h"
+#include "MixerPage.h"
 
 namespace ff
 {
@@ -43,6 +44,14 @@ SettingsPage::SettingsPage (EngineHost& h, ProjectDocument& d, juce::PropertiesF
     };
     addAndMakeVisible (revealLogs);
 
+    genericPanelToggle.setToggleState (settings.getBoolValue ("genericPluginPanels", true), juce::dontSendNotification);
+    genericPanelToggle.onClick = [this] {
+        const bool on = genericPanelToggle.getToggleState();
+        settings.setValue ("genericPluginPanels", on);
+        RackView::genericPanels = on;   // the racks pick it up on their next refresh
+    };
+    addAndMakeVisible (genericPanelToggle);
+
     mcpToggle.setToggleState (settings.getBoolValue ("mcpEnabled", false), juce::dontSendNotification);
     mcpToggle.onClick = [this] {
         const bool on = mcpToggle.getToggleState();
@@ -80,7 +89,7 @@ void SettingsPage::showTab (int t)
     pluginsTab.setToggleState (tab == 1, juce::dontSendNotification);
     for (juce::Component* c : { (juce::Component*) &selectorViewport, (juce::Component*) &autosaveLabel, (juce::Component*) &backupsLabel,
                                 (juce::Component*) &logLabel, (juce::Component*) &autosaveCombo, (juce::Component*) &backupsSlider,
-                                (juce::Component*) &revealLogs, (juce::Component*) &mcpToggle, (juce::Component*) &mcpStatus })
+                                (juce::Component*) &revealLogs, (juce::Component*) &genericPanelToggle, (juce::Component*) &mcpToggle, (juce::Component*) &mcpStatus })
         c->setVisible (tab == 0);
     if (pluginPanel != nullptr) pluginPanel->setVisible (tab == 1);
     resized();
@@ -145,6 +154,8 @@ void SettingsPage::resized()
     logLabel.setBounds (p.removeFromTop (36));
     revealLogs.setBounds (p.removeFromTop (28).withWidth (160));
     p.removeFromTop (16);
+    genericPanelToggle.setBounds (p.removeFromTop (26));
+    p.removeFromTop (10);
     mcpToggle.setBounds (p.removeFromTop (26));
     mcpStatus.setBounds (p.removeFromTop (60));
 }
