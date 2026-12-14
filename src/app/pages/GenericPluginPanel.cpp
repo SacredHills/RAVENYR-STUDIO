@@ -1,6 +1,8 @@
 #include "GenericPluginPanel.h"
 #include "../StudioLookAndFeel.h"
 #include "engine/fx/ScrollSafeSlider.h"
+#include "engine/AudioEngine.h"
+#include "../Widgets.h"
 
 namespace ff
 {
@@ -42,6 +44,7 @@ void GenericPanelStyle::save (juce::PropertiesFile& f) const
 
 namespace
 {
+constexpr int fileRowH = 64, meterH = 13;
 constexpr int cellW = 60, cellH = 82, maxShown = 240;
 
 juce::String valueText (juce::AudioProcessorParameter& p, float normalised)
@@ -50,6 +53,22 @@ juce::String valueText (juce::AudioProcessorParameter& p, float normalised)
     const auto unit = p.getLabel();
     if (unit.isNotEmpty() && ! t.containsIgnoreCase (unit)) t << " " << unit;
     return t;
+}
+/** Parameters nobody would ever turn: MIDI CC / pitch-bend / aftertouch mappings (some plugins publish hundreds), reserved or unused
+    slots, and bare "Param 17" placeholders. They are hidden unless the panel's "All" button is on. */
+bool isPointless (const juce::String& raw)
+{
+    const auto n = raw.trim().toLowerCase();
+    if (n.isEmpty()) return true;
+    for (auto* w : { "midi cc", "midi pitch", "midi channel pressure", "midi aftertouch", "midi program", "midi bank", "midi poly", "reserved", "unused", "dummy",
+                     "placeholder", "not used", "program change", "bypass", "midi learn" })
+        if (n.contains (w)) return true;
+    for (auto* w : { "param", "parameter", "p", "cc", "ctrl", "control", "macro", "slot" })   // "Param 17", "CC 74", "Ctrl 3"
+    {
+        const auto word = juce::String (w);
+        if (n.startsWith (word) && n.substring (word.length()).trim().containsOnly ("0123456789") && n.substring (word.length()).trim().isNotEmpty()) return true;
+    }
+    return false;
 }
 } // namespace
 
@@ -89,6 +108,104 @@ struct GenericPluginPanel::KnobLook final : juce::LookAndFeel_V4
     }
 };
 
+/** One horizontal meter: the track's output level in dB, or a meter the plugin publishes (gain reduction, its own level). */
+struct GenericPluginPanel::MeterBar final : juce::Component
+{
+    MeterBar (juce::String l, std::function<float()> f, std::function<juce::String()> t) : label (std::move (l)), fraction (std::move (f)), textOf (std::move (t)) {}
+    void tick()
+    {
+        const float v = juce::jlimit (0.0f, 1.0f, fraction());
+        shown = v > shown ? v : shown * 0.82f + v * 0.18f;   // quick up, smooth down
+        if (v >= hold) { hold = v; holdTicks = 12; }
+        else if (--holdTicks <= 0) hold = juce::jmax (0.0f, hold - 0.03f);
+        const auto t = textOf ? textOf() : juce::String();
+        if (t != text) text = t;
+        repaint();
+    }
+    void paint (juce::Graphics& g) override
+    {
+        const auto& st = GenericPanelStyle::live();
+        auto r = getLocalBounds().toFloat().reduced (1.0f, 2.0f);
+        g.setFont (uiFont (9.5f));
+        g.setColour (st.text);
+        g.drawText (label, r.removeFromLeft (34.0f).toNearestInt().toFloat(), juce::Justification::centredLeft);
+        const auto bar = r.withTrimmedRight (text.isEmpty() ? 0.0f : 40.0f);
+        g.setColour (st.plate.darker (0.7f));
+        g.fillRoundedRectangle (bar, 2.0f);
+        auto fill = bar.withWidth (bar.getWidth() * shown);
+        g.setGradientFill (juce::ColourGradient (palette::good, bar.getX(), 0.0f, palette::bad, bar.getRight(), 0.0f, false));
+        g.fillRoundedRectangle (fill, 2.0f);
+        g.setColour (st.ink);
+        const float hx = bar.getX() + bar.getWidth() * hold;
+        g.drawVerticalLine ((int) hx, bar.getY(), bar.getBottom());
+        g.setColour (st.text);
+        g.drawText (text, getLocalBounds().toFloat().reduced (1.0f).removeFromRight (40.0f), juce::Justification::centredRight);
+    }
+    juce::String label, text;
+    std::function<float()> fraction;
+    std::function<juce::String()> textOf;
+    float shown = 0.0f, hold = 0.0f;
+    int holdTicks = 0;
+};
+
+/** A NAM Amp's capture or cabinet: what is loaded, and buttons to load another, browse TONE3000, or clear it. */
+struct GenericPluginPanel::FileRow final : juce::Component
+{
+    FileRow (GenericPluginPanel& o, int k) : owner (o), kind (k)
+    {
+        title.setText (k == 0 ? "Amp capture" : "Cabinet", juce::dontSendNotification);
+        title.setFont (uiFont (10.5f, true));
+        name.setFont (uiFont (11.0f));
+        name.setMinimumHorizontalScale (0.7f);
+        load.setButtonText ("Load");
+        browse.setButtonText ("T3K");
+        browse.setTooltip ("Browse TONE3000");
+        clear.setButtonText ("x");
+        clear.setTooltip ("Remove it");
+        load.onClick = [this] { owner.chooseFile (kind); };
+        clear.onClick = [this] { owner.setFile (kind, juce::File()); };
+        browse.onClick = [this] {
+            if (! ff::fx::builtin::tone3000Browser()) return;
+            juce::Component::SafePointer<GenericPluginPanel> panel (&owner);
+            ff::fx::builtin::tone3000Browser() (kind != 0, [panel] (const juce::File& f, bool isIr) {
+                if (panel != nullptr) panel->setFile (isIr ? 1 : 0, f);
+            });
+        };
+        for (auto* c : std::initializer_list<juce::Component*> { &title, &name, &load, &browse, &clear }) addAndMakeVisible (*c);
+        update();
+    }
+    void update()
+    {
+        const auto info = ff::fx::builtin::namAmpFileInfo (owner.plugin, kind);
+        juce::String text = info.path.isEmpty() ? "None loaded" : info.error.isNotEmpty() ? info.error : info.name + (info.loading ? "  ..." : "");
+        if (name.getText() != text) name.setText (text, juce::dontSendNotification);
+        name.setColour (juce::Label::textColourId, info.error.isNotEmpty() ? palette::bad : GenericPanelStyle::live().text.brighter (0.2f));
+        clear.setEnabled (info.path.isNotEmpty());
+        browse.setVisible (static_cast<bool> (ff::fx::builtin::tone3000Browser()));
+        const auto& st = GenericPanelStyle::live();
+        title.setColour (juce::Label::textColourId, st.text);
+        for (auto* b : { &load, &browse, &clear })
+        {
+            b->setColour (juce::TextButton::buttonColourId, st.plate.darker (0.5f));
+            b->setColour (juce::TextButton::textColourOffId, st.text.brighter (0.2f));
+        }
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (2, 1);
+        title.setBounds (r.removeFromTop (14));
+        name.setBounds (r.removeFromTop (16).reduced (1, 0));
+        r.removeFromTop (2);
+        clear.setBounds (r.removeFromRight (24));
+        if (browse.isVisible()) { browse.setBounds (r.removeFromRight (36)); r.removeFromRight (0); }
+        load.setBounds (r);
+    }
+    GenericPluginPanel& owner;
+    int kind;
+    juce::Label title, name;
+    juce::TextButton load, browse, clear;
+};
+
 /** One parameter's control: label on top, the control, the plugin's value text below. */
 struct GenericPluginPanel::Cell final : juce::Component
 {
@@ -99,6 +216,7 @@ struct GenericPluginPanel::Cell final : juce::Component
         name.setFont (uiFont (10.5f));
         name.setColour (juce::Label::textColourId, palette::textDim);
         name.setMinimumHorizontalScale (0.7f);
+        name.setInterceptsMouseClicks (false, false);
         addAndMakeVisible (name);
         const int steps = p.getNumSteps();
         if (p.isBoolean() || steps == 2)
@@ -153,10 +271,31 @@ struct GenericPluginPanel::Cell final : juce::Component
     void resized() override
     {
         auto r = getLocalBounds().reduced (2, 0);
-        name.setBounds (r.removeFromTop (16));
+        name.setBounds (r.removeFromTop (16).reduced (10, 0));
         if (kind == 0) { text.setBounds (r.removeFromBottom (14)); slider.setBounds (r.reduced (6, 0)); }
         else if (kind == 1) toggle.setBounds (r.withSizeKeepingCentre (juce::jmin (56, r.getWidth()), 26));
         else combo.setBounds (r.withSizeKeepingCentre (r.getWidth(), 24));
+    }
+    juce::Rectangle<int> starArea() const { return { getWidth() - 15, 1, 14, 14 }; }
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        const bool on = owner.isPinned (p);
+        if (! on && ! isMouseOver (true)) return;   // the star only shows on hover, until it is pinned
+        juce::Path star;
+        const auto a = starArea().toFloat().reduced (2.0f);
+        star.addStar (a.getCentre(), 5, a.getWidth() * 0.23f, a.getWidth() * 0.55f, -juce::MathConstants<float>::halfPi);
+        const auto& st = GenericPanelStyle::live();
+        if (on) { g.setColour (st.ink); g.fillPath (star); }
+        else { g.setColour (st.text.withAlpha (0.7f)); g.strokePath (star, juce::PathStrokeType (1.0f)); }
+    }
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! starArea().expanded (2).contains (e.getPosition())) return;
+        juce::Component::SafePointer<GenericPluginPanel> panel (&owner);
+        auto* param = &p;
+        juce::MessageManager::callAsync ([panel, param] { if (panel != nullptr) panel->togglePin (*param); });   // it rebuilds (and so deletes) this cell
     }
     ~Cell() override { slider.setLookAndFeel (nullptr); }
     GenericPluginPanel& owner;
@@ -170,20 +309,49 @@ struct GenericPluginPanel::Cell final : juce::Component
     bool dragging = false, syncing = false;
 };
 
-GenericPluginPanel::GenericPluginPanel (juce::AudioPluginInstance& pl, EditCallback cb) : plugin (pl), onEdit (std::move (cb))
+GenericPluginPanel::GenericPluginPanel (juce::AudioPluginInstance& pl, EditCallback cb, const LevelMeter* trackMeter) : plugin (pl), onEdit (std::move (cb))
 {
     knobLook = std::make_unique<KnobLook>();
+    if (trackMeter != nullptr)
+        meters.push_back (std::make_unique<MeterBar> ("Out", [trackMeter] { return (gainToDb (trackMeter->blockPeak.load (std::memory_order_relaxed)) + 60.0f) / 60.0f; },
+                                                      [trackMeter] { const float db = gainToDb (trackMeter->blockPeak.load (std::memory_order_relaxed)); return db <= -60.0f ? juce::String ("-inf") : juce::String (db, 1) + " dB"; }));
     for (auto* p : plugin.getParameters())
     {
-        if (p == nullptr || p->isMetaParameter() || ! p->isAutomatable()) continue;
-        if (p->getName (32).isEmpty()) continue;
+        if (p == nullptr || p->isMetaParameter()) continue;
+        const int cat = (int) p->getCategory();
+        const auto nm = p->getName (32).toLowerCase();
+        if ((cat >> 16) == 2 || (! p->isAutomatable() && (nm.contains ("meter") || nm.contains ("reduction"))))   // a meter the plugin publishes
+        {
+            if (meters.size() < 4)
+                meters.push_back (std::make_unique<MeterBar> (p->getName (6), [p] { return p->getValue(); }, [p] { return p->getCurrentValueAsText(); }));
+            continue;
+        }
+        if (! p->isAutomatable()) continue;
         if (p == plugin.getBypassParameter()) continue;   // the rack's lamp does that
-        params.push_back (p);
+        everything.push_back (p);
+        if (! isPointless (p->getName (64))) params.push_back (p);
     }
+    if (params.empty()) params = everything;   // a plugin whose every name looks like a placeholder still gets its knobs
+    hiddenCount = (int) everything.size() - (int) params.size();
+    if (ff::fx::builtin::namAmpFileInfo (plugin, 0).isNamAmp)
+        for (int k = 0; k < 2; ++k)
+        {
+            fileRows.push_back (std::make_unique<FileRow> (*this, k));
+            addAndMakeVisible (*fileRows.back());
+        }
+    if (auto* f = GenericPanelStyle::store()) pins.addTokens (f->getValue (pinKey()), ",", "");
+    pins.removeEmptyStrings();
+    for (auto& m : meters) addAndMakeVisible (*m);
     search.setTextToShowWhenEmpty ("Search " + juce::String ((int) params.size()) + " parameters...", palette::textDim);
     search.setFont (uiFont (12.0f));
     search.onTextChange = [this] { rebuild(); };
     addAndMakeVisible (search);
+    showAll.setClickingTogglesState (true);
+    showAll.setTooltip ("Some parameters are hidden because nobody turns them (MIDI CC mappings, placeholders, bypass). Show them too.");
+    showAll.onClick = [this] { params = showAll.getToggleState() ? everything : visibleParams(); rebuild(); resized(); };
+    addChildComponent (showAll);
+    showAll.setButtonText ("+" + juce::String (hiddenCount));
+    showAll.setVisible (hiddenCount > 0);
     view.setViewedComponent (&grid, false);
     view.setScrollBarsShown (true, false);
     view.setScrollBarThickness (8);
@@ -197,8 +365,43 @@ GenericPluginPanel::~GenericPluginPanel()
 {
     stopTimer();
     if (editing) endEdit();
+    meters.clear();
+    fileRows.clear();
     cells.clear();   // their knobs use knobLook
     view.setViewedComponent (nullptr, false);
+}
+
+void GenericPluginPanel::setFile (int kind, const juce::File& f)
+{
+    beginEdit();   // the loaded file is part of the plugin's state, so this is one undo step
+    ff::fx::builtin::setNamAmpFile (plugin, kind, f);
+    endEdit();
+}
+
+void GenericPluginPanel::chooseFile (int kind)
+{
+    static juce::File folder = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+    chooser = std::make_shared<juce::FileChooser> (kind == 0 ? "Choose a NAM capture" : "Choose a cabinet impulse response", folder,
+                                                   kind == 0 ? "*.nam" : "*.wav;*.aif;*.aiff;*.flac");
+    juce::Component::SafePointer<GenericPluginPanel> safe (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe, kind] (const juce::FileChooser& fc) {
+        const auto f = fc.getResult();
+        if (f == juce::File() || safe == nullptr) return;
+        folder = f.getParentDirectory();
+        safe->setFile (kind, f);
+    });
+}
+
+juce::String GenericPluginPanel::pinKey() const { return "genericPins_" + juce::String (plugin.getName().hashCode()) + "_" + juce::String (plugin.getParameters().size()); }
+bool GenericPluginPanel::isPinned (const juce::AudioProcessorParameter& p) const { return pins.contains (juce::String (p.getParameterIndex())); }
+int GenericPluginPanel::meterAreaH() const { return meters.empty() ? 0 : (int) meters.size() * meterH + 3; }
+
+void GenericPluginPanel::togglePin (juce::AudioProcessorParameter& p)
+{
+    const auto id = juce::String (p.getParameterIndex());
+    if (pins.contains (id)) pins.removeString (id); else pins.add (id);
+    if (auto* f = GenericPanelStyle::store()) { f->setValue (pinKey(), pins.joinIntoString (",")); f->saveIfNeeded(); }
+    rebuild();
 }
 
 void GenericPluginPanel::beginEdit()
@@ -218,12 +421,22 @@ void GenericPluginPanel::endEdit()
     if (onEdit && after != editBefore) onEdit (editBefore, after);
 }
 
+std::vector<juce::AudioProcessorParameter*> GenericPluginPanel::visibleParams() const
+{
+    std::vector<juce::AudioProcessorParameter*> v;
+    for (auto* p : everything) if (! isPointless (p->getName (64))) v.push_back (p);
+    return v.empty() ? everything : v;
+}
+
 void GenericPluginPanel::rebuild()
 {
     cells.clear();
     const auto q = search.getText().trim().toLowerCase();
     int shown = 0, matching = 0;
-    for (auto* p : params)
+    std::vector<juce::AudioProcessorParameter*> ordered;   // starred ones first, each group in the plugin's own order
+    for (auto* p : params) if (isPinned (*p)) ordered.push_back (p);
+    for (auto* p : params) if (! isPinned (*p)) ordered.push_back (p);
+    for (auto* p : ordered)
     {
         if (q.isNotEmpty() && ! p->getName (64).toLowerCase().contains (q)) continue;
         ++matching;
@@ -254,7 +467,15 @@ void GenericPluginPanel::layoutCells()
 void GenericPluginPanel::resized()
 {
     auto r = getLocalBounds().reduced (4);
-    search.setBounds (r.removeFromTop (22));
+    for (auto& f : fileRows) { f->setBounds (r.removeFromTop (fileRowH)); r.removeFromTop (2); }
+    if (! meters.empty())
+    {
+        auto m = r.removeFromTop (meterAreaH()).reduced (2, 1);
+        for (auto& b : meters) b->setBounds (m.removeFromTop (meterH));
+    }
+    auto sr = r.removeFromTop (22);
+    if (showAll.isVisible()) { showAll.setBounds (sr.removeFromRight (40)); sr.removeFromRight (3); }
+    search.setBounds (sr);
     r.removeFromTop (4);
     if (note.isNotEmpty() && cells.empty()) { view.setBounds (r.withHeight (0)); }
     else view.setBounds (note.isNotEmpty() ? r.withTrimmedBottom (16) : r);
@@ -302,11 +523,16 @@ void GenericPluginPanel::paintOverChildren (juce::Graphics& g)
 
 void GenericPluginPanel::applyStyle()
 {
+    for (auto& f : fileRows) f->update();
     const auto& st = GenericPanelStyle::live();
     styleSeen = GenericPanelStyle::version();
     const bool light = st.plate.getPerceivedBrightness() > 0.5f;   // a pale plate keeps its fields pale, with darker text
     const auto dark = light ? st.plate.darker (0.15f) : st.plate.darker (0.6f);
     const auto strongText = light ? st.text.darker (0.4f) : st.text.brighter (0.2f);
+    showAll.setColour (juce::TextButton::buttonColourId, dark);
+    showAll.setColour (juce::TextButton::buttonOnColourId, st.ink);
+    showAll.setColour (juce::TextButton::textColourOffId, st.text);
+    showAll.setColour (juce::TextButton::textColourOnId, st.plate.darker (0.8f));
     search.setColour (juce::TextEditor::backgroundColourId, dark);
     search.setColour (juce::TextEditor::textColourId, strongText);
     search.setColour (juce::TextEditor::outlineColourId, st.plate.brighter (0.2f));
@@ -335,6 +561,8 @@ void GenericPluginPanel::applyStyle()
 void GenericPluginPanel::timerCallback()
 {
     if (styleSeen != GenericPanelStyle::version()) applyStyle();   // changed in Settings
+    for (auto& f : fileRows) { f->update(); f->resized(); }
+    for (auto& m : meters) m->tick();
     for (auto& c : cells) c->sync (false);   // the plugin or automation may have moved them
 }
 } // namespace ff

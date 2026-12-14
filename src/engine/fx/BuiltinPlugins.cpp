@@ -1993,6 +1993,17 @@ bool setNamAmpFile (juce::AudioPluginInstance& inst, int kind, const juce::File&
     return true;
 }
 
+NamFileInfo namAmpFileInfo (juce::AudioPluginInstance& inst, int kind)
+{
+    NamFileInfo info;
+    auto* n = dynamic_cast<NamAmp*> (&inst);
+    if (n == nullptr || kind < 0 || kind >= namamp::numFiles) return info;
+    const auto st = n->fileStatus (kind);
+    info.isNamAmp = true;
+    info.path = st.path; info.name = st.name; info.error = st.error; info.loading = st.loading; info.loaded = st.loaded;
+    return info;
+}
+
 bool setEqListenBand (juce::AudioPluginInstance& inst, int band)
 {
     auto* e = dynamic_cast<Eq*> (&inst);

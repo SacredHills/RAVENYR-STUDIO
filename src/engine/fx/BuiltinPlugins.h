@@ -60,6 +60,11 @@ Tone3000Browser& tone3000Browser();
     False if the instance is not a NAM Amp. */
 bool setNamAmpFile (juce::AudioPluginInstance&, int kind, const juce::File&);
 
+/** What a NAM Amp has loaded in one of its file slots (kind 0 = NAM capture, 1 = cabinet): the file's path and display name, why it
+    failed to load (if it did) and whether it is loading / loaded. `isNamAmp` is false when the instance is not a NAM Amp. */
+struct NamFileInfo { bool isNamAmp = false; juce::String path, name, error; bool loading = false, loaded = false; };
+NamFileInfo namAmpFileInfo (juce::AudioPluginInstance&, int kind);
+
 /** The EQ's band listen (the editor's Listen button): only that band's part of the sound is heard. -1: off. */
 bool setEqListenBand (juce::AudioPluginInstance&, int band);
 

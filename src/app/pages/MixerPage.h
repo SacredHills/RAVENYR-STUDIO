@@ -49,6 +49,7 @@ public:
     RackView (SessionController& s, juce::ValueTree t);
     ~RackView() override;
     static constexpr int slotH = 26;
+    LevelMeter* meter = nullptr;   // this track's output level, for the generic panel's Out meter
     static inline bool genericPanels = true;   // third-party plugins expand into a knob panel built from their parameters (Settings)
     void resized() override;
     void paint (juce::Graphics&) override;

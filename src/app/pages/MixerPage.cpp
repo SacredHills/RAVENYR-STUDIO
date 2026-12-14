@@ -737,7 +737,7 @@ void RackView::rebuild()
             if (panel == nullptr && genericPanels)
                 panel = std::make_unique<ff::GenericPluginPanel> (*plugin, [this, weak] (const juce::MemoryBlock& before, const juce::MemoryBlock& after) {
                     if (auto p = weak.lock()) session.recordPluginEdit (track, expanded, p, before, after);
-                });
+                }, meter);
             if (panel != nullptr) content.addAndMakeVisible (*panel);
         }
     }
@@ -1663,6 +1663,7 @@ MixerPage::MixerPage (EngineHost& h, ProjectDocument& d, SessionController& sc, 
     : host (h), doc (d), session (sc), settings (s), meterL (h.engine.outputMeterL), meterR (h.engine.outputMeterR)
 {
     RackView::genericPanels = settings.getBoolValue ("genericPluginPanels", true);
+    GenericPanelStyle::store() = &settings;
     GenericPanelStyle::live().load (settings);
     setupFader (fader);
     fader.onValueChange = [this] {
@@ -1734,6 +1735,7 @@ void MixerPage::rebuild()
         s->setShowDrive (true);
         stripHolder.addAndMakeVisible (s);
         auto* rk = racks.add (new RackView (session, t));
+        rk->meter = &host.engine.trackMeters[(size_t) slot];
         for (auto& o : open) if (o.first == t) rk->restoreExpanded (o.second);
         stripHolder.addAndMakeVisible (rk);
         stripHolder.addAndMakeVisible (grips.add (new WidthGrip (*this, t)));
