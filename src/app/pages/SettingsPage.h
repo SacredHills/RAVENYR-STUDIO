@@ -3,6 +3,7 @@
 #include "../EngineHost.h"
 #include "../ProjectDocument.h"
 #include "../Widgets.h"
+#include "GenericPluginPanel.h"
 
 namespace ff
 {
@@ -34,6 +35,13 @@ private:
     juce::ToggleButton mcpToggle { "Let an AI assistant use this project (MCP server)" };
     juce::ToggleButton genericPanelToggle { "Knob panels for third-party plugins in the mixer racks (built from the plugin's own parameters)" };
     juce::Label mcpStatus;
+    // how the knob panels look
+    juce::Label looksLabel, presetLabel, textureLabel;
+    juce::ComboBox presetCombo, textureCombo;
+    juce::TextButton plateButton { "Panel" }, knobButton { "Knobs" }, inkButton { "Indicator" }, textButton { "Text" }, resetLooks { "Reset" };
+    juce::Rectangle<int> looksBox;
+    void styleChanged();
+    void pickColour (juce::TextButton&, juce::Colour& target);
     juce::Rectangle<int> audioBox, appBox, welcomeBox;
     bool welcome = false;
     juce::TextButton generalTab { "Audio & Projects" }, pluginsTab { "Plugins" };

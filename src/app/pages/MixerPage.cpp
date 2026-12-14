@@ -1663,6 +1663,7 @@ MixerPage::MixerPage (EngineHost& h, ProjectDocument& d, SessionController& sc, 
     : host (h), doc (d), session (sc), settings (s), meterL (h.engine.outputMeterL), meterR (h.engine.outputMeterR)
 {
     RackView::genericPanels = settings.getBoolValue ("genericPluginPanels", true);
+    GenericPanelStyle::live().load (settings);
     setupFader (fader);
     fader.onValueChange = [this] {
         const double db = fader.getValue();
