@@ -108,7 +108,7 @@ struct GenericPluginPanel::KnobLook final : juce::LookAndFeel_V4
     }
 };
 
-/** One horizontal meter: the track's output level in dB, or a meter the plugin publishes (gain reduction, its own level). */
+/** One horizontal meter for a meter the plugin itself publishes (gain reduction, its own level). */
 struct GenericPluginPanel::MeterBar final : juce::Component
 {
     MeterBar (juce::String l, std::function<float()> f, std::function<juce::String()> t) : label (std::move (l)), fraction (std::move (f)), textOf (std::move (t)) {}
@@ -309,12 +309,9 @@ struct GenericPluginPanel::Cell final : juce::Component
     bool dragging = false, syncing = false;
 };
 
-GenericPluginPanel::GenericPluginPanel (juce::AudioPluginInstance& pl, EditCallback cb, const LevelMeter* trackMeter) : plugin (pl), onEdit (std::move (cb))
+GenericPluginPanel::GenericPluginPanel (juce::AudioPluginInstance& pl, EditCallback cb) : plugin (pl), onEdit (std::move (cb))
 {
     knobLook = std::make_unique<KnobLook>();
-    if (trackMeter != nullptr)
-        meters.push_back (std::make_unique<MeterBar> ("Out", [trackMeter] { return (gainToDb (trackMeter->blockPeak.load (std::memory_order_relaxed)) + 60.0f) / 60.0f; },
-                                                      [trackMeter] { const float db = gainToDb (trackMeter->blockPeak.load (std::memory_order_relaxed)); return db <= -60.0f ? juce::String ("-inf") : juce::String (db, 1) + " dB"; }));
     for (auto* p : plugin.getParameters())
     {
         if (p == nullptr || p->isMetaParameter()) continue;

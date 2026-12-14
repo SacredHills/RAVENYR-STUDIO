@@ -8,8 +8,6 @@
 
 namespace ff
 {
-struct LevelMeter;
-
 /** How the generic knob panels look (Settings): the faceplate colour and texture, the knobs, their indicator and the text. */
 struct GenericPanelStyle
 {
@@ -32,8 +30,7 @@ class GenericPluginPanel final : public juce::Component, private juce::Timer
 {
 public:
     using EditCallback = std::function<void (const juce::MemoryBlock& before, const juce::MemoryBlock& after)>;
-    /** `trackMeter` (optional) is the track's output level, shown as the panel's "Out" meter. */
-    GenericPluginPanel (juce::AudioPluginInstance& plugin, EditCallback onEdit, const LevelMeter* trackMeter = nullptr);
+    GenericPluginPanel (juce::AudioPluginInstance& plugin, EditCallback onEdit);
     ~GenericPluginPanel() override;
     void resized() override;
     void paint (juce::Graphics&) override;
@@ -61,7 +58,7 @@ private:
 
     juce::AudioPluginInstance& plugin;
     EditCallback onEdit;
-    std::vector<std::unique_ptr<MeterBar>> meters;   // the track's output level, and any meter the plugin itself publishes
+    std::vector<std::unique_ptr<MeterBar>> meters;   // meters the plugin itself publishes
     std::vector<std::unique_ptr<FileRow>> fileRows;   // a NAM Amp's capture and cabinet
     juce::TextEditor search;
     juce::TextButton showAll;   // "+n": also show the parameters nobody would turn
