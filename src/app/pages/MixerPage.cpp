@@ -24,12 +24,33 @@ static void setupFader (juce::Slider& f)
 
 namespace
 {
+/** The channel window's level bar. The strips and the arrange view each take the meter's peak (which resets it), so a third
+    reader of that would see almost nothing; this one reads the latest block's peak, which nobody takes. */
+class LevelBar final : public juce::Component
+{
+public:
+    explicit LevelBar (LevelMeter& m) : meter (m) {}
+    void tick()
+    {
+        const float db = gainToDb (meter.blockPeak.load (std::memory_order_relaxed));
+        meterStep (db, level);
+        if (db >= hold) { hold = db; holdTicks = 45; }
+        else if (--holdTicks <= 0) hold = juce::jmax (-60.0f, hold - 0.5f);
+        repaint();
+    }
+    void paint (juce::Graphics& g) override { drawLevelMeter (g, getLocalBounds(), level, hold, false, false); }
+private:
+    LevelMeter& meter;
+    float level = -120.0f, hold = -60.0f;
+    int holdTicks = 0;
+};
+
 /** The FX button's channel settings window (like Cubase's): fader, pan, drive, polarity, mute / solo, the inserts, the sends with their
     levels, and the output of one track. It follows the project, so it can stay open while you mix. */
 class ChannelPanel final : public juce::Component, private juce::Timer
 {
 public:
-    ChannelPanel (SessionController& s, ProjectDocument& d, juce::ValueTree t, LevelMeter& lm) : session (s), doc (d), track (t), meterView (lm, false)
+    ChannelPanel (SessionController& s, ProjectDocument& d, juce::ValueTree t, LevelMeter& lm) : session (s), doc (d), track (t), meterView (lm)
     {
         addAndMakeVisible (meterView);
         addPluginButton.onClick = [this] { session.showAddInsertMenu (track, &addPluginButton); };
@@ -268,7 +289,7 @@ private:
     juce::OwnedArray<SendRow> sends;
     std::vector<Text> sectionLabels, rowLabels;
     juce::TooltipWindow tooltips { this, 400 };   // hovering the P, x and on buttons explains them
-    MeterView meterView;
+    LevelBar meterView;
     juce::TextButton addPluginButton { "+ Plugin" };
     int frame = 0;
     int nInserts = -1, nSends = -1, noSendsY = 0, noInsertsY = 0;
@@ -1340,7 +1361,9 @@ void ChannelStrip::resized()
     const int routesY = showInserts ? faderY - 6 - routesH : -1;
     const int sendsY = routesY - sendsH, gripY = sendsY - gripH;
     const int insBottom = showInserts ? gripY - (insRows > 0 ? 2 : 0) : (alignTop > 0 ? alignTop : getHeight()) - 6 - routesH - (insRows > 0 ? 6 : 0);
-    const int insH = juce::jmin (insRows * InsertList::rowHeight, juce::jmax (r.getY(), insBottom) - r.getY());
+    // on the editor mixer the list fills all the room down to the bar (so no gap shows under the plugins, they scroll past it)
+    const int insRoom = juce::jmax (r.getY(), insBottom) - r.getY();
+    const int insH = showInserts ? insRoom : juce::jmin (insRows * InsertList::rowHeight, insRoom);
     insertView.setBounds (r.removeFromTop (juce::jmax (0, insH)));
     const bool scrolls = insContent > insH;
     insertList.setSize (insertView.getWidth() - (scrolls ? insertView.getScrollBarThickness() + 1 : 0), insContent);

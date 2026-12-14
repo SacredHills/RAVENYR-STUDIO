@@ -19,6 +19,7 @@ void LevelMeter::update (const float* data, int n, float gain) noexcept
     if (pk > peak.load (std::memory_order_relaxed))
         peak.store (pk, std::memory_order_relaxed);
     rms.store ((float) std::sqrt (sum / n), std::memory_order_relaxed);
+    blockPeak.store (pk, std::memory_order_relaxed);
     if (pk >= 0.999f)
     {
         clipped.store (true, std::memory_order_relaxed);

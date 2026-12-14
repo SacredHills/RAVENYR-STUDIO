@@ -20,6 +20,7 @@ struct LevelMeter
 {
     std::atomic<float> peak { 0.0f };   // max |x| since the UI last took it
     std::atomic<float> rms { 0.0f };    // RMS of the latest block
+    std::atomic<float> blockPeak { 0.0f };   // peak of the latest block: read-only for any number of views (peak is taken, this is not)
     std::atomic<bool> clipped { false }; // sticky until cleared by the UI
     std::atomic<juce::uint32> clipCount { 0 };   // +1 for every block that clipped (meters light their clip LED for a while)
 
