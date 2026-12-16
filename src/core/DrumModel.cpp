@@ -338,7 +338,7 @@ const char* genreName (int g)
 {
     static const char* names[numGenres] = { "Rock", "Hard rock", "Pop", "Punk", "Funk", "Blues shuffle", "Reggae one-drop", "Jazz swing",
                                             "Metal", "Thrash", "D-beat", "Doom", "Death metal", "Black metal", "Blast beats",
-                                            "Double-bass gallop", "Djent / polyrhythm" };
+                                            "Double-bass gallop", "Djent / polyrhythm", "Metal mix (random)" };
     return names[juce::jlimit (0, (int) numGenres - 1, g)];
 }
 
@@ -408,6 +408,181 @@ void fillBar (Gen& g, int barStart, int genre)
         if ((t - from) % g.beatLen == 0) g.hit (kick, t, 100);
     }
 }
+
+/** A random fill for the end of a bar: one of several shapes (tom runs up or down, snare build, kick/tom double-bass fill, sparse
+    syncopated hits, tom pyramid, snare roll into a crash), 1 to 2 beats long, crescendo, always finishing on the toms or a crash. */
+void randomFill (Gen& g, int barStart, int genre, int beatsOverride = 0)
+{
+    const bool triplet = genre == genreBlues || genre == genreJazz || g.compound;
+    int beatsInFill = beatsOverride > 0 ? beatsOverride : (g.beats >= 3 && g.chance (0.35 + 0.4 * g.c) ? 2 : 1);
+    beatsInFill = juce::jmin (beatsInFill, g.beats);
+    const int from = barStart + g.barLen - beatsInFill * g.beatLen;
+    g.clearRange (from, barStart + g.barLen);
+    const int step = triplet ? T8 : S16;
+    const int count = (barStart + g.barLen - from) / step;
+    if (count < 2) return;
+    const bool heavy = genre >= genreMetal;
+    const int toms[4] = { tomHigh, tomMid, tomLow, tomFloor };
+    const bool down = g.chance (0.7);
+    auto tomAt = [&] (int i, int n) {   // i of n through the toms, downwards (high -> floor) or upwards
+        const int idx = juce::jlimit (0, 3, i * 4 / juce::jmax (1, n));
+        return toms[down ? idx : 3 - idx];
+    };
+    auto vel = [&] (int i) { return 84 + 34 * i / juce::jmax (1, count - 1); };
+    const int type = g.rng.nextInt (6);
+    for (int i = 0; i < count; ++i)
+    {
+        const int t = from + i * step;
+        const bool onBeat = (t - from) % g.beatLen == 0;
+        switch (type)
+        {
+            case 0:   // tom run
+                g.hit (tomAt (i, count), t, vel (i));
+                if (heavy && i % 2 == 1 && g.chance (0.6)) g.hit (kick, t, 100);
+                break;
+            case 1:   // snare build into the toms
+                g.hit (i < count * 5 / 8 ? snare : tomAt (i - count * 5 / 8, count - count * 5 / 8), t, 78 + 40 * i / (count - 1));
+                if (onBeat) g.hit (kick, t, 100);
+                break;
+            case 2:   // double-bass fill: kick / tom / kick / tom
+                if (i % 2 == 0) g.hit (kick, t, 104);
+                else g.hit (tomAt (i, count), t, vel (i));
+                break;
+            case 3:   // sparse, syncopated
+                if (i == count - 1 || onBeat || g.chance (0.5)) g.hit (toms[g.rng.nextInt (4)], t, i == count - 1 ? 118 : 90 + g.rng.nextInt (20));
+                if (onBeat && g.chance (0.6)) g.hit (kick, t, 104);
+                break;
+            case 4:   // pyramid: two hits per tom
+                g.hit (tomAt (i / 2 * 2, count), t, vel (i));
+                if (i % 2 == 0 && g.chance (0.5)) g.hit (kick, t, 98);
+                break;
+            default:  // snare roll, ending on a crash and kick
+                g.hit (i == count - 1 ? tomFloor : snare, t, 70 + 48 * i / (count - 1));
+                if (i == count - 1) { g.hit (crash, t, 120); g.hit (kick, t, 118); }
+                break;
+        }
+    }
+    if (type != 5 && heavy && g.chance (0.35)) { g.hit (china, barStart + g.barLen - step, 112); g.hit (kick, barStart + g.barLen - step, 114); }
+    // every fill ends on the toms or a crash: make sure the last beat has toms in it
+    int tomHits = 0;
+    for (auto h : g.p)
+    {
+        const int tick = (int) h[ids::tick], lane = (int) h[ids::lane];
+        if (tick >= barStart + g.barLen - g.beatLen && tick < barStart + g.barLen && lane >= tomHigh && lane <= tomFloor) ++tomHits;
+    }
+    if (tomHits < 2 && count >= 4)
+        for (int i = 0; i < 3; ++i) g.hit (toms[i + 1], barStart + g.barLen - (3 - i) * step, 100 + 6 * i);
+}
+
+/** One bar of the "Metal mix" genre. `m` carries the groove of the previous bar so odd bars repeat it with a small change. */
+struct MetalMix { int groove = -1, cym = ride, gallop = 0, blast = 0; bool halfSnare = false; std::vector<int> kick; };
+
+void metalMixBar (Gen& g, int base, MetalMix& m, bool repeatPrev)
+{
+    const int slots = juce::jmax (1, g.barLen / S16), perBeat = juce::jmax (1, g.beatLen / S16);
+    const double c = g.c;
+    if (! repeatPrev || m.groove < 0)
+    {
+        // weights: double-bass drive, gallop, thrash skank, breakdown, blast, syncopated chug, bursts
+        const double w[7] = { 22, 14, 11, 14, 8 + 14 * c, 12 + 6 * c, 8 };
+        double total = 0; for (double x : w) total += x;
+        double r = g.rng.nextDouble() * total; int pick = 0;
+        for (; pick < 6; ++pick) { if (r < w[pick]) break; r -= w[pick]; }
+        m.groove = pick;
+        const double cr = g.rng.nextDouble();
+        m.cym = cr < 0.34 ? ride : cr < 0.54 ? hhClosed : cr < 0.70 ? china : cr < 0.86 ? crash : hhOpen;
+        m.gallop = g.rng.nextInt (3);
+        m.blast = g.rng.nextInt (3);
+        m.halfSnare = g.chance (0.35);
+        m.kick.assign ((size_t) slots, 0);
+        auto K = [&] (int s, int v) { if (s >= 0 && s < slots) m.kick[(size_t) s] = v; };
+        switch (m.groove)
+        {
+            case 0:   // double-bass drive
+                for (int s = 0; s < slots; ++s)
+                    if (c > 0.35 || s % 4 == 0 || g.chance (0.65)) K (s, s % 4 == 0 ? 108 : 98);
+                break;
+            case 1:   // gallop: K . K K / K K K . / K . . K per beat
+            {
+                const int pats[3][3] = { { 0, 2, 3 }, { 0, 1, 2 }, { 0, 2, 3 } };
+                for (int b = 0; b * perBeat < slots; ++b)
+                    for (int p : pats[m.gallop]) K (b * perBeat + p, p == 0 ? 108 : 98);
+                break;
+            }
+            case 2:   // thrash skank: kick on the beat, snare on the "and"
+                for (int s = 0; s < slots; s += 4) { K (s, 108); if (c > 0.5 && g.chance (0.35)) K (s + 3, 92); }
+                break;
+            case 3:   // breakdown: heavy, syncopated, half-time snare
+                m.halfSnare = true;
+                K (0, 114);
+                for (int s = 1; s < slots; ++s)
+                {
+                    const double p = (s % 4 == 0 ? 0.4 : s % 2 == 0 ? 0.3 : 0.18) * (0.7 + c);
+                    if (g.chance (p)) K (s, s % 4 == 0 ? 108 : 96);
+                }
+                break;
+            case 4: break;   // blast: handled when rendering
+            case 5:   // syncopated chug: groups of 2-5 sixteenths
+            {
+                int s = 0;
+                while (s < slots)
+                {
+                    const int len = 2 + g.rng.nextInt (4);
+                    K (s, 108);
+                    if (len >= 3 && g.chance (0.5)) K (s + 1, 92);
+                    s += len;
+                }
+                break;
+            }
+            default:  // 8th-note kicks with 16th bursts at the ends of beats
+                for (int s = 0; s < slots; s += 2) K (s, s % 4 == 0 ? 108 : 98);
+                for (int b = 0; b * perBeat < slots; ++b)
+                    if (g.chance (0.35 + 0.4 * c))
+                        for (int k = perBeat - 2; k < perBeat; ++k) K (b * perBeat + k, 100);
+                break;
+        }
+    }
+    else
+    {   // the repeat: nudge a couple of kicks
+        for (int n = 0, cnt = 1 + g.rng.nextInt (3); n < cnt && ! m.kick.empty(); ++n)
+        {
+            const int s = 1 + g.rng.nextInt (juce::jmax (1, slots - 1));
+            if (s < (int) m.kick.size()) m.kick[(size_t) s] = m.kick[(size_t) s] > 0 ? 0 : 96;
+        }
+    }
+
+    // cymbals
+    const int step = (m.cym == ride || m.cym == hhClosed) ? E8 : g.beatLen;
+    for (int t = 0; t < g.barLen; t += step)
+    {
+        int lane = m.cym;
+        if (m.cym == hhOpen) lane = (t / step) % 2 == 0 ? hhClosed : hhOpen;
+        g.hit (lane, base + t, t % g.beatLen == 0 ? 100 : 82);
+    }
+    // snare
+    if (m.groove == 4)
+    {   // blast: 0 traditional, 1 hammer, 2 bomb
+        for (int s = 0; s < slots; ++s)
+        {
+            const int t = base + s * S16;
+            if (m.blast == 0) g.hit (s % 2 == 0 ? kick : snare, t, 106);
+            else if (m.blast == 1 && (s % 2 == 0 || c > 0.7)) { g.hit (kick, t, 104); g.hit (snare, t, 108); }
+            else { g.hit (kick, t, 102); if (s % 2 == 0) g.hit (snare, t, 110); }
+        }
+    }
+    else if (m.groove == 2)
+        for (int s = 2; s < slots; s += 4) g.hit (snare, base + s * S16, 112);
+    else
+        for (int t : g.backbeats (m.halfSnare)) g.hit (snare, base + t, 118);
+    if (m.groove != 4)
+        for (int s = 0; s < slots; ++s)
+            if (m.kick[(size_t) s] > 0) g.hit (kick, base + s * S16, m.kick[(size_t) s]);
+    // spice: ghost snares, a crash/splash accent on the last 16th, a china on beat 3
+    if (c > 0.45 && m.groove != 4)
+        for (int s = 1; s < slots; ++s)
+            if (s % 4 != 0 && s % 4 != 2 && g.chance (0.07 * c)) g.hit (snare, base + s * S16, 40 + g.rng.nextInt (10));
+    if (g.chance (0.3 * c)) g.hit (g.chance (0.5) ? splash : crash, base + g.barLen - S16, 96);
+}
 } // namespace
 
 juce::ValueTree generate (const GenOptions& o)
@@ -425,6 +600,7 @@ juce::ValueTree generate (const GenOptions& o)
     const bool half = o.halfTime || genre == genreDoom;
     if (genre == genreReggae) pattern.setProperty (ids::swing, 0.25, nullptr);
 
+    MetalMix mix;
     for (int bar = 0; bar < o.bars; ++bar)
     {
         const int base = bar * g.barLen;
@@ -615,6 +791,9 @@ juce::ValueTree generate (const GenOptions& o)
                 }
                 break;
             }
+            case genreMetalMix:
+                metalMixBar (g, base, mix, variation && g.chance (0.7));
+                break;
             case genreGallop:
             {
                 g.pulse (base, g.c > 0.5 ? crash : hhClosed, Q, 100, 90);
@@ -649,7 +828,12 @@ juce::ValueTree generate (const GenOptions& o)
             g.hit (kick, base, 112);
         }
         if (o.fill && bar == o.bars - 1)
-            fillBar (g, base, genre);
+        {
+            if (genre >= genreMetal) randomFill (g, base, genre);
+            else fillBar (g, base, genre);
+        }
+        else if (o.fill && genre >= genreMetal && o.bars >= 4 && bar % 4 == 3 && g.chance (0.6))
+            randomFill (g, base, genre, 1);   // a short fill every four bars
     }
     return pattern;
 }

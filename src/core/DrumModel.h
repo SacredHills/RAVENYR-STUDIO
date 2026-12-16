@@ -109,6 +109,7 @@ enum Genre
 {
     genreRock, genreHardRock, genrePop, genrePunk, genreFunk, genreBlues, genreReggae, genreJazz,
     genreMetal, genreThrash, genreDBeat, genreDoom, genreDeath, genreBlackMetal, genreBlast, genreGallop, genreDjent,
+    genreMetalMix,   // a different modern-metal groove every time (see generate)
     numGenres
 };
 const char* genreName (int genre);
@@ -121,7 +122,7 @@ struct GenOptions
     bool fill = true;          // fill in the last bar
     bool crashOnOne = true;
     int bars = 2, tsNum = 4, tsDen = 4;
-    juce::uint32 seed = 1;     // same options + seed = same groove
+    juce::uint32 seed = 1;     // same options + seed = same groove (the Generate button picks a new random seed each click)
 };
 /** Generates a detached PATTERN (rule-based, deterministic). */
 juce::ValueTree generate (const GenOptions&);

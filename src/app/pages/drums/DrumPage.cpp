@@ -1248,7 +1248,7 @@ void DrumPage::generate (bool asNew)
     o.bars = cur.isValid() ? (int) cur[dids::bars] : 2;
     o.tsNum = cur.isValid() ? (int) cur[dids::tsNum] : 4;
     o.tsDen = cur.isValid() ? (int) cur[dids::tsDen] : 4;
-    o.seed = seed++;
+    o.seed = (juce::uint32) juce::Random::getSystemRandom().nextInt() | 1u;   // a new groove every click
     auto g = drums::generate (o);
     if (asNew || ! cur.isValid())
     {
