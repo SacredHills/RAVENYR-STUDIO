@@ -941,6 +941,7 @@ void DrumPage::rebind()
     reloadKit (true);
     mixer.setDrums (drums);
     pushMix();
+    host.engine.drums().style.store (settings.getIntValue ("drumSound", 1));
 }
 
 void DrumPage::pushMix()
@@ -1290,7 +1291,7 @@ void DrumPage::renderToStudio()
             }
     juce::AudioBuffer<float> buf;
     const auto mix = host.engine.drums().currentMix();
-    DrumSynth::renderOffline (hits, sr, c.lengthQ * spq + 3.0, (float) (double) drums.getProperty (dids::volume, 0.8), buf, &set, &mix);
+    DrumSynth::renderOffline (hits, sr, c.lengthQ * spq + 3.0, (float) (double) drums.getProperty (dids::volume, 0.8), buf, &set, &mix, settings.getIntValue ("drumSound", 1));
 
     const auto name = useSong ? juce::String ("Drums") : "Drums - " + pat[dids::name].toString();
     auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("RavenyrRender");
@@ -1454,6 +1455,11 @@ void DrumPage::addKitItems (juce::PopupMenu& m, int lane) const
         m.addSectionHeader ("Drum kit");
         m.addSubMenu ("Load a sample for one drum", pieces);
     }
+    m.addSeparator();
+    m.addSectionHeader ("Built-in sound");
+    m.addItem (10, "Metal (tight kick, cracking snare, bright hats)", true, settings.getIntValue ("drumSound", 1) == 1);
+    m.addItem (11, "Classic", true, settings.getIntValue ("drumSound", 1) == 0);
+    m.addSeparator();
     m.addItem (3, "Load kit from folder (matches file names)...");
     m.addItem (4, "Reset this project's kit");
     m.addSeparator();
@@ -1482,6 +1488,12 @@ void DrumPage::showKitMenu()
 void DrumPage::handleKitMenu (int r, int lane)
 {
     if (r == 0) return;
+    if (r == 10 || r == 11)
+    {
+        settings.setValue ("drumSound", r == 10 ? 1 : 0);
+        host.engine.drums().style.store (r == 10 ? 1 : 0);
+        return;
+    }
     if (r >= 100) { lane = r - 100; r = 1; }
     juce::Component::SafePointer<DrumPage> safe (this);
     if (r == 1 && lane >= 0)

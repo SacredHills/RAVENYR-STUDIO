@@ -305,6 +305,29 @@ struct DrumTests : juce::UnitTest
             expectEquals ((int) s2.drumHits.size(), 4);
         }
 
+        beginTest ("synth: the Metal sound set sounds on every piece, bounded, ends, and differs from Classic");
+        {
+            constexpr double sr = 48000.0;
+            for (int piece = 0; piece < d::numPieces; ++piece)
+            {
+                juce::AudioBuffer<float> m, c;
+                DrumSynth::renderOffline ({ { 0.01, piece, 1.0f } }, sr, 12.0, 1.0f, m, nullptr, nullptr, 1);
+                DrumSynth::renderOffline ({ { 0.01, piece, 1.0f } }, sr, 12.0, 1.0f, c, nullptr, nullptr, 0);
+                const float pk = peak (m, 0, m.getNumSamples());
+                expect (pk > 0.05f && pk < 1.6f, juce::String (d::pieceInfo (piece).name) + " metal peak " + juce::String (pk));
+                bool finite = true, differs = false;
+                for (int i = 0; i < m.getNumSamples(); ++i)
+                {
+                    finite = finite && std::isfinite (m.getSample (0, i));
+                    differs = differs || std::abs (m.getSample (0, i) - c.getSample (0, i)) > 1.0e-4f;
+                }
+                expect (finite, "finite");
+                if (piece == d::sideStick || piece == d::clap || piece == d::rideBell || piece == d::cowbell) expect (! differs, "shared sound");
+                else expect (differs, juce::String (d::pieceInfo (piece).name) + " has its own metal sound");
+                expect (peak (m, (int) (11.9 * sr), m.getNumSamples()) < 0.01f, "has ended");
+            }
+        }
+
         beginTest ("synth: every piece sounds, stays bounded, hats choke");
         {
             constexpr double sr = 48000.0;

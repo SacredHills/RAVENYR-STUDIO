@@ -517,6 +517,7 @@ public:
     {
         Layout l;
         l.add (param ("volume", "Volume", -36.0f, 6.0f, -3.0f, "dB"));
+        l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "kit", 1 }, "Sound", juce::StringArray { "Classic", "Metal" }, 1));
         return l;
     }
     void prepareToPlay (double, int) override { drums.prepare (sampleRate()); }
@@ -535,6 +536,7 @@ public:
         float* r = R != nullptr ? R : L;
         if (R == nullptr) { tmp.resize (std::max (tmp.size(), (size_t) n)); std::fill (tmp.begin(), tmp.begin() + n, 0.0f); r = tmp.data(); }
         drums.volume = juce::Decibels::decibelsToGain (p ("volume"));
+        drums.style.store ((int) std::lround (p ("kit")), std::memory_order_relaxed);
         drums.render (L, r, n);
         if (R == nullptr) for (int i = 0; i < n; ++i) L[i] = 0.5f * (L[i] + r[i]);
     }

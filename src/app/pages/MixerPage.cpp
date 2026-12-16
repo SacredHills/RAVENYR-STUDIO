@@ -1481,7 +1481,7 @@ void ChannelStrip::InsertGrip::mouseDrag (const juce::MouseEvent& e)
 {
     const int dRows = juce::roundToInt ((float) (e.getScreenY() - startY) / (float) InsertList::rowHeight);
     const int maxRows = juce::jmax (2, (owner.getHeight() - minFaderRoom - owner.minFaderTop() - 6) / InsertList::rowHeight);
-    const int rows = juce::jlimit (2, juce::jmax (2, juce::jmin (juce::jmin (16, maxRows), tallestList)), startRows + dRows);
+    const int rows = juce::jlimit (2, juce::jmax (2, juce::jmin (16, maxRows)), startRows + dRows);   // free to move whatever the strips hold
     if (rows == manualInsertRows) return;
     manualInsertRows = rows;
     if (sharedSettings != nullptr) sharedSettings->setValue ("insertRows", rows);
@@ -1498,7 +1498,7 @@ int ChannelStrip::shownInsertRows() const
     // as tall as the plugin list (+ Plugin row included): it grows with every plugin added, and scrolls past maxRows
     if (! showInserts) return 0;
     // at least two rows once a list is longer than that: with one the scroll bar would cover nearly all of it
-    if (manualInsertRows > 0) return juce::jmax (juce::jmin (2, tallestList), juce::jmin (manualInsertRows, tallestList));
+    if (manualInsertRows > 0) return juce::jmax (2, manualInsertRows);
     return autoInsertRows();
 }
 
@@ -1510,6 +1510,39 @@ int ChannelStrip::wantedFaderTop() const
 }
 
 // ------------------------------------------------------------------ pop-up mixer
+
+namespace
+{
+/** The master / main out's output pair: a button that lists the interface's outputs; the choice is remembered (settings) and
+    applied to the engine at once. */
+void setupMasterOutButton (juce::TextButton& b, EngineHost& host, SessionController& session, juce::PropertiesFile& settings)
+{
+    const auto label = [&settings] {
+        const int ch = settings.getIntValue ("masterOutHw", -1);
+        return "Out: " + (ch < 0 ? juce::String ("1+2") : timeline::hardwareRouteName (ch).fromFirstOccurrenceOf ("Out ", false, false));
+    };
+    host.engine.masterHw.store (settings.getIntValue ("masterOutHw", -1));
+    b.setButtonText (label());
+    b.setTooltip ("Which interface outputs the main out plays on (tracks can still be routed to others)");
+    b.onClick = [&b, &host, &session, &settings, label] {
+        juce::PopupMenu m;
+        const int cur = settings.getIntValue ("masterOutHw", -1);
+        m.addSectionHeader ("Main out plays on");
+        const auto pairs = session.interfaceOutputPairs (0);
+        if (pairs.isEmpty()) m.addItem (1, "Out 1+2", true, cur < 0);
+        for (int k = 0; k < pairs.size(); ++k)
+            m.addItem (100 + k, pairs[k].second, true, (cur < 0 ? 0 : cur) == pairs[k].first);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&b), [&b, &host, &settings, pairs, label] (int r) {
+            if (r == 0) return;
+            const int ch = r >= 100 && r - 100 < pairs.size() ? pairs[r - 100].first : -1;
+            const int v = ch == 0 ? -1 : ch;   // pair 1+2 is the default
+            settings.setValue ("masterOutHw", v);
+            host.engine.masterHw.store (v);
+            b.setButtonText (label());
+        });
+    };
+}
+}
 
 MiniMixer::MiniMixer (ProjectDocument& d, EngineHost& h, SessionController& sc, juce::PropertiesFile& st)
     : doc (d), host (h), session (sc), settings (st), mainMeterL (h.engine.outputMeterL), mainMeterR (h.engine.outputMeterR)
@@ -1528,6 +1561,8 @@ MiniMixer::MiniMixer (ProjectDocument& d, EngineHost& h, SessionController& sc, 
     };
     mainFader.setTooltip ("Main output level (monitoring level; not part of exports)");
     addAndMakeVisible (mainFader);
+    setupMasterOutButton (mainOutButton, host, session, settings);
+    addAndMakeVisible (mainOutButton);
     addAndMakeVisible (mainMeterL);
     addAndMakeVisible (mainMeterR);
     mainInserts = std::make_unique<InsertList> (session, project::masterNode (doc.tree()));
@@ -1619,6 +1654,8 @@ void MiniMixer::resized()
     holder.setSize (juce::jmax (x, view.getWidth()), h);
 
     auto s = mainArea.withTrimmedTop (28).reduced (8, 4).withTrimmedBottom (6);
+    mainOutButton.setBounds (s.removeFromTop (20));
+    s.removeFromTop (6);
     {
         const int rows = mainInserts->rowsWanted();
         const int want = rows * InsertList::rowHeight, room = juce::jmax (InsertList::rowHeight, s.getHeight() - 150);
@@ -1674,6 +1711,8 @@ MixerPage::MixerPage (EngineHost& h, ProjectDocument& d, SessionController& sc, 
     fader.setTooltip ("Main output level (monitoring level; not part of exports)");
     fader.setValue (settings.getDoubleValue ("mainOutDb", 0.0), juce::sendNotificationSync);
     addAndMakeVisible (fader);
+    setupMasterOutButton (masterOutButton, host, session, settings);
+    addAndMakeVisible (masterOutButton);
     addAndMakeVisible (meterL);
     addAndMakeVisible (meterR);
 
@@ -1693,11 +1732,18 @@ MixerPage::MixerPage (EngineHost& h, ProjectDocument& d, SessionController& sc, 
             if (rk->getTrack() == t) { rk->expand (slot); return true; }
         return false;
     };
+    session.onPluginLoadedExpand = [this] (juce::ValueTree t, int slot) {
+        if (! isShowing()) return false;
+        for (auto* rk : racks)
+            if (rk->getTrack() == t) return rk->expandIfPanel (slot);   // a third-party plugin opens as its knob panel
+        return false;
+    };
     rebind();
 }
 
 MixerPage::~MixerPage()
 {
+    session.onPluginLoadedExpand = nullptr;
     session.onBuiltInInsertAdded = nullptr;
     session.selectionChanged.removeChangeListener (this);
     tracksNode.removeListener (this);
@@ -1813,6 +1859,8 @@ void MixerPage::resized()
     for (auto* g : grips) g->toFront (false);
 
     auto s = masterBox.reduced (12).withTrimmedTop (24).withTrimmedBottom (8);
+    masterOutButton.setBounds (s.removeFromTop (20));
+    s.removeFromTop (6);
     if (masterInserts != nullptr)
     {
         masterRows = masterInserts->rowsWanted();

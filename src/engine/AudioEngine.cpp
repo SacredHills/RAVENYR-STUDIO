@@ -700,9 +700,15 @@ void AudioEngine::process (const float* const* inputs, int numInputs, float* con
 
     float* bus[2] = { nullptr, nullptr };
     int numBus = 0;
-    for (int i = 0; i < numOutputs && numBus < 2; ++i)
-        if (outputs[i] != nullptr)
-            bus[numBus++] = outputs[i];
+    if (const int mh = masterHw.load (std::memory_order_relaxed); mh >= 0 && mh < timeline::maxHardwareChannels && hwOut[(size_t) mh] != nullptr)
+    {
+        bus[numBus++] = hwOut[(size_t) mh];   // the master plays on another pair of the interface
+        if (mh + 1 < timeline::maxHardwareChannels && hwOut[(size_t) mh + 1] != nullptr) bus[numBus++] = hwOut[(size_t) mh + 1];
+    }
+    else
+        for (int i = 0; i < numOutputs && numBus < 2; ++i)
+            if (outputs[i] != nullptr)
+                bus[numBus++] = outputs[i];
 
     const bool recordWanted = recordRequested.load();
     const int scratchSize = (int) scratchL.size();

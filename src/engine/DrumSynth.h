@@ -26,6 +26,8 @@ public:
     void allNotesOff() noexcept;
     int activeVoices() const noexcept;
     float volume = 0.8f;
+    /** The built-in sound set: 0 Classic, 1 Metal (tight clicky double-bass kick, cracking snare, punchy toms, bright tight hats, trashy cymbals). Any thread; hits after the change use it. */
+    std::atomic<int> style { 0 };
 
     static constexpr int maxPieces = 32;
     /** Per-piece mix (any thread; applied to hits that start after the change): linear gain and pan (-1..1). */
@@ -43,7 +45,7 @@ public:
 
     /** Renders hits offline (for "render to audio track" and tests), optionally with samples. */
     static void renderOffline (const std::vector<DrumHit>& hits, double sampleRate, double lengthSec, float volume,
-                               juce::AudioBuffer<float>& out, const SampleSet* samples = nullptr, const Mix* mix = nullptr);
+                               juce::AudioBuffer<float>& out, const SampleSet* samples = nullptr, const Mix* mix = nullptr, int soundStyle = 0);
 
 private:
     struct Svf
@@ -66,6 +68,7 @@ private:
         juce::uint32 order = 0;
         const juce::AudioBuffer<float>* sample = nullptr;
         int samplePos = 0;
+        bool metal = false;   // this hit plays the Metal sound set
     };
 
     double sr = 48000.0;
@@ -80,5 +83,6 @@ private:
         if (v > p.load (std::memory_order_relaxed)) p.store (v, std::memory_order_relaxed);
     }
     float sample (Voice&) noexcept;
+    bool sampleMetal (Voice&, float& out) noexcept;   // false: this piece sounds the same in both sets
 };
 } // namespace ff

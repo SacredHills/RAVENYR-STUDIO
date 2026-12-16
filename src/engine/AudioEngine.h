@@ -263,6 +263,10 @@ private:
     std::array<int, timeline::maxHardwareChannels> outputSlot {};
     bool haveOutputSlots = false;
     std::array<float*, timeline::maxHardwareChannels> hwOut {}, hwSeg {};
+public:
+    /** The device output channel (even, 0 based) the master plays on with the next one; -1 = the first two. */
+    std::atomic<int> masterHw { -1 };
+private:
     int numHwOut = 0;
     GraphMixer mixer;
     TrackWorkers workers;

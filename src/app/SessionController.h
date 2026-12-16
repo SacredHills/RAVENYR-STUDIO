@@ -65,7 +65,7 @@ public:
     /** Display name of a route target: a track's name, an interface output ("Out 3+4"), or "Master" for "". */
     juce::String routeName (const juce::String& targetId) const;
     /** The interface output pairs that can take a track (left channel numbers, from Out 3+4 on) with their labels. */
-    juce::Array<std::pair<int, juce::String>> interfaceOutputPairs() const;
+    juce::Array<std::pair<int, juce::String>> interfaceOutputPairs (int fromChannel = 2) const;   // fromChannel 0: the master's choice also lists Out 1+2
 
     void deleteTrack (juce::ValueTree track);
     /** Deletes all of them as one undo step. */
@@ -131,6 +131,8 @@ public:
     /** A built-in plugin was just added to a track's rack: the Mixer page expands it. Returns false when no rack is on screen to show it
         (added from the editor's pop-up mixer, the master, another page): then its plugin window opens instead. */
     std::function<bool (juce::ValueTree track, int slot)> onBuiltInInsertAdded;
+    /** A plugin that is not built in has finished loading: return true to show it somewhere (the Mixer page's rack) instead of its own window. */
+    std::function<bool (juce::ValueTree track, int slot)> onPluginLoadedExpand;
     void showNewInsert (juce::ValueTree track, int slot, const juce::String& descXml);
     /** An edit made in a rack panel: its plugin's state before and after, as one undo step (edits within half a second merge). */
     void recordPluginEdit (juce::ValueTree track, int slot, std::shared_ptr<juce::AudioPluginInstance> plugin,

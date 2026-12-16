@@ -39,6 +39,30 @@ double decayOf (int piece)
         default: return 0.2;
     }
 }
+
+/** The Metal set's decays (same meaning as decayOf): tighter low end, shorter hats, longer trashier cymbals. */
+double decayOfMetal (int piece)
+{
+    switch (piece)
+    {
+        case kick: return 0.17;
+        case kick2: return 0.13;
+        case snare: return 0.13;
+        case hhClosed: return 0.032;
+        case hhPedal: return 0.024;
+        case hhOpen: return 0.30;
+        case tomHigh: return 0.26;
+        case tomMid: return 0.31;
+        case tomLow: return 0.37;
+        case tomFloor: return 0.48;
+        case crash: return 1.5;
+        case crash2: return 1.3;
+        case china: return 0.8;
+        case splash: return 0.3;
+        case ride: return 1.7;
+        default: return decayOf (piece);
+    }
+}
 } // namespace
 
 void DrumSynth::Svf::set (double sampleRate, double fc, double q) noexcept
@@ -135,7 +159,8 @@ void DrumSynth::trigger (int piece, float velocity) noexcept
     v.piece = piece;
     v.vel = juce::jlimit (0.02f, 1.0f, velocity);
     v.order = ++counter;
-    v.length = decayOf (piece) * 7.0 + 0.02;
+    v.metal = style.load (std::memory_order_relaxed) == 1;
+    v.length = (v.metal ? decayOfMetal (piece) : decayOf (piece)) * 7.0 + 0.02;
     v.sample = samples[(size_t) piece];
     if (v.sample != nullptr) v.length = (double) v.sample->getNumSamples() / sr + 0.001;
     const float pan = juce::jlimit (-1.0f, 1.0f, piecePan[(size_t) piece].load (std::memory_order_relaxed));
@@ -145,6 +170,23 @@ void DrumSynth::trigger (int piece, float velocity) noexcept
     v.gainR = std::sin (a) * 1.41421356f * pg;
     for (size_t i = 0; i < v.phase.size(); ++i) v.phase[i] = (double) ((rng >> (i * 4)) & 0xff) / 256.0;
 
+    if (v.metal)
+    {
+        switch (piece)
+        {
+            case kick: case kick2: v.f1.set (sr, 3600.0, 1.1); break;          // the beater's click
+            case snare: v.f1.set (sr, 2300.0, 0.8); v.f2.set (sr, 5200.0, 1.3); break;
+            case tomHigh: case tomMid: case tomLow: case tomFloor: v.f1.set (sr, 2200.0, 1.0); break;
+            case hhClosed: case hhPedal: case hhOpen: v.f1.set (sr, 8200.0, 0.7); v.f2.set (sr, 11500.0, 1.3); break;
+            case crash: case crash2: case splash: v.f1.set (sr, 4600.0, 0.7); v.f2.set (sr, 11000.0, 0.6); break;
+            case china: v.f1.set (sr, 2900.0, 1.3); break;
+            case ride: v.f1.set (sr, 6200.0, 0.7); break;
+            default: break;
+        }
+        if (piece == kick || piece == kick2 || piece == snare || (piece >= tomHigh && piece <= tomFloor) || (piece >= hhClosed && piece <= hhOpen && piece != sideStick)
+            || piece == crash || piece == crash2 || piece == splash || piece == china || piece == ride)
+            return;
+    }
     switch (piece)
     {
         case snare: v.f1.set (sr, 1800.0, 0.7); break;
@@ -157,6 +199,93 @@ void DrumSynth::trigger (int piece, float velocity) noexcept
         case rideBell: v.f1.set (sr, 2500.0, 0.8); break;
         case cowbell: v.f1.set (sr, 2600.0, 2.0); break;
         default: v.f1.set (sr, 4000.0, 0.7); break;
+    }
+}
+
+bool DrumSynth::sampleMetal (Voice& v, float& out) noexcept
+{
+    const double t = v.t / sr;
+    const double d = decayOfMetal (v.piece);
+    const float env = (float) std::exp (-t / d);
+    auto sine = [&] (double& ph, double f) { ph += f / sr; if (ph >= 1.0) ph -= 1.0; return (float) std::sin (twoPi * ph); };
+    auto metal = [&] (double scale) {
+        float s = 0.0f;
+        for (size_t i = 0; i < 6; ++i)
+        {
+            v.phase[i] += metalFreqs[i] * scale / sr;
+            if (v.phase[i] >= 1.0) v.phase[i] -= 1.0;
+            s += v.phase[i] < 0.5 ? 1.0f : -1.0f;
+        }
+        return s / 6.0f;
+    };
+    switch (v.piece)
+    {
+        case kick:
+        case kick2:
+        {
+            // a fast, deep punch with the beater's click on top: it stays clear at double-bass speed
+            const double base = v.piece == kick ? 49.0 : 57.0;
+            const double f = base + 150.0 * std::exp (-t / 0.016) + 40.0 * std::exp (-t / 0.004);
+            const float body = sine (v.sinePhase, f) * env;
+            const float click = v.f1.process (noise()).bp * (float) std::exp (-t / 0.0035) * 1.6f
+                                + sine (v.sinePhase2, 2400.0 + 1800.0 * std::exp (-t / 0.003)) * (float) std::exp (-t / 0.0022) * 0.45f;
+            out = std::tanh (2.3f * (body * 1.05f + click)) * 0.9f;
+            return true;
+        }
+        case snare:
+        {
+            const float tone = (sine (v.sinePhase, 205.0 + 60.0 * std::exp (-t / 0.012)) * 0.65f + sine (v.sinePhase2, 357.0) * 0.35f) * (float) std::exp (-t / 0.07);
+            const float crack = v.f1.process (noise()).hp * (float) std::exp (-t / 0.0028) * 1.5f;   // the stick's crack
+            const float wires = v.f2.process (noise()).bp * env * 1.1f + noise() * 0.25f * env * env;
+            out = std::tanh (1.7f * (0.75f * tone + crack + 0.85f * wires)) * 0.85f;
+            return true;
+        }
+        case tomHigh:
+        case tomMid:
+        case tomLow:
+        case tomFloor:
+        {
+            const double f0 = v.piece == tomHigh ? 178.0 : v.piece == tomMid ? 138.0 : v.piece == tomLow ? 108.0 : 80.0;
+            const double f = f0 * (1.0 + 0.7 * std::exp (-t / 0.028));
+            const float body = (sine (v.sinePhase, f) * 0.85f + sine (v.sinePhase2, f * 1.52) * 0.18f * (float) std::exp (-t / 0.05)) * env;
+            const float attack = v.f1.process (noise()).bp * (float) std::exp (-t / 0.004) * 0.9f;
+            out = std::tanh (1.9f * (body + attack)) * 0.9f;
+            return true;
+        }
+        case hhClosed:
+        case hhPedal:
+        case hhOpen:
+        {
+            const float m = metal (2.1) * 0.75f + noise() * 0.25f;
+            const float tick = (float) std::exp (-t / 0.004) * 0.5f;   // a bright stick tick at the start
+            out = v.f2.process (v.f1.process (m).hp).bp * (env + tick) * (v.piece == hhPedal ? 1.5f : 2.3f);
+            return true;
+        }
+        case crash:
+        case crash2:
+        case splash:
+        {
+            const double scale = v.piece == splash ? 2.7 : v.piece == crash2 ? 1.8 : 1.55;
+            const float m = metal (scale) * 0.5f + noise() * 0.5f;
+            const float hit = 1.0f + 1.4f * (float) std::exp (-t / 0.025);   // the stick's hit, then the wash
+            out = v.f2.process (v.f1.process (m).hp).lp * env * hit * 1.35f;
+            return true;
+        }
+        case china:
+        {
+            const float m = metal (1.25) * 0.6f + noise() * 0.4f;
+            const float hit = 1.0f + 1.2f * (float) std::exp (-t / 0.015);
+            out = std::tanh (4.0f * v.f1.process (m).bp) * env * hit * 0.75f;
+            return true;
+        }
+        case ride:
+        {
+            const float m = metal (2.4) * 0.65f + noise() * 0.1f;
+            out = v.f1.process (m).hp * env * 0.9f + sine (v.sinePhase, 4180.0) * (float) std::exp (-t / 0.14) * 0.16f
+                  + sine (v.sinePhase2, 2790.0) * (float) std::exp (-t / 0.35) * 0.08f;   // the stick's ping
+            return true;
+        }
+        default: return false;
     }
 }
 
@@ -178,6 +307,8 @@ float DrumSynth::sample (Voice& v) noexcept
     };
 
     float out = 0.0f;
+    if (v.metal && sampleMetal (v, out))
+        return out * v.vel * v.vel * 0.6f;
     switch (v.piece)
     {
         case kick:
@@ -339,7 +470,7 @@ void DrumSynth::render (float* left, float* right, int n) noexcept
 }
 
 void DrumSynth::renderOffline (const std::vector<DrumHit>& hits, double sampleRate, double lengthSec, float volume,
-                               juce::AudioBuffer<float>& out, const SampleSet* sampleSet, const Mix* mix)
+                               juce::AudioBuffer<float>& out, const SampleSet* sampleSet, const Mix* mix, int soundStyle)
 {
     const int total = (int) std::ceil (juce::jmax (0.0, lengthSec) * sampleRate);
     out.setSize (2, total);
@@ -347,6 +478,7 @@ void DrumSynth::renderOffline (const std::vector<DrumHit>& hits, double sampleRa
     DrumSynth s;
     s.prepare (sampleRate);
     s.volume = volume;
+    s.style.store (soundStyle);
     if (mix != nullptr)
         for (int i = 0; i < maxPieces; ++i) { s.pieceGain[(size_t) i] = mix->gain[(size_t) i]; s.piecePan[(size_t) i] = mix->pan[(size_t) i]; }
     if (sampleSet != nullptr)

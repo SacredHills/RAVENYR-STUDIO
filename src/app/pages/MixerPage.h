@@ -56,6 +56,7 @@ public:
     juce::ValueTree getTrack() const { return track; }
     juce::ValueTree getExpandedNode() const { return expandedNode; }
     void restoreExpanded (juce::ValueTree n) { expandedNode = n; signature = {}; }   // after the mixer rebuilds its strips
+    bool expandIfPanel (int slot) { if (! hasPanel (slot)) return false; expand (slot); return true; }   // false: this plugin has nothing to show here
     void expand (int slot) { expandedNode = rig::insertNode (track, slot); signature = {}; tick(); }
     bool isInterestedInDragSource (const SourceDetails& d) override;
     void itemDragMove (const SourceDetails& d) override;
@@ -300,6 +301,7 @@ private:
     juce::OwnedArray<ChannelStrip> strips;
     // the main output: fixed at the right, it does not scroll with the strips
     ScrollSafeSlider mainFader;
+    juce::TextButton mainOutButton;   // which interface outputs the main out plays on
     MeterView mainMeterL, mainMeterR;
     std::unique_ptr<InsertList> mainInserts;
     juce::Viewport mainInsertView;
@@ -351,6 +353,7 @@ private:
     } rackDivider { *this };
     void setRackHeight (int h);
     ScrollSafeSlider fader;
+    juce::TextButton masterOutButton;   // which interface outputs the master plays on
     MeterView meterL, meterR;
     int syncTick = 0;
     juce::Rectangle<int> masterBox, scale;

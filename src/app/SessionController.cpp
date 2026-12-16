@@ -656,7 +656,7 @@ void SessionController::showNewInsert (juce::ValueTree track, int slot, const ju
 void SessionController::openInsertWhenLoaded (juce::ValueTree track, int slot, int triesLeft)
 {
     const auto st = rigBank->insertStatus (track, slot);
-    if (st.loaded) { openInsert (track, slot); return; }
+    if (st.loaded) { if (onPluginLoadedExpand && onPluginLoadedExpand (track, slot)) return; openInsert (track, slot); return; }
     if (st.error.isNotEmpty()) { if (onError) onError ("Plugin", st.name + " could not be loaded: " + st.error); return; }
     if (triesLeft > 0)
         juce::Timer::callAfterDelay (250, [this, track, slot, triesLeft] { openInsertWhenLoaded (track, slot, triesLeft - 1); });
@@ -1062,7 +1062,7 @@ juce::String SessionController::routeName (const juce::String& id) const
     return t.isValid() ? t[ids::name].toString() : juce::String ("Master");
 }
 
-juce::Array<std::pair<int, juce::String>> SessionController::interfaceOutputPairs() const
+juce::Array<std::pair<int, juce::String>> SessionController::interfaceOutputPairs (int fromChannel) const
 {
     juce::Array<int> channels;
     const auto names = host.activeOutputChannelNames (channels);
@@ -1070,7 +1070,7 @@ juce::Array<std::pair<int, juce::String>> SessionController::interfaceOutputPair
     for (int i = 0; i < channels.size(); ++i)
     {
         const int ch = channels[i];
-        if (ch < 2 || ch % 2 != 0) continue;   // pairs from Out 3+4 on (the master plays on 1+2)
+        if (ch < fromChannel || ch % 2 != 0) continue;   // by default pairs from Out 3+4 on (the master plays on 1+2)
         const bool right = channels.contains (ch + 1);
         juce::String label = right ? timeline::hardwareRouteName (ch) : "Out " + juce::String (ch + 1);
         const auto devName = names[i] + (right ? " / " + names[channels.indexOf (ch + 1)] : juce::String());
