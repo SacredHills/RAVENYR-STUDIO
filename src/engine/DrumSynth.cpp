@@ -48,8 +48,8 @@ double decayOfMetal (int piece)
         case kick: return 0.105;
         case kick2: return 0.085;
         case snare: return 0.085;
-        case hhClosed: return 0.022;
-        case hhPedal: return 0.017;
+        case hhClosed: return 0.014;
+        case hhPedal: return 0.012;
         case hhOpen: return 0.17;
         case tomHigh: return 0.15;
         case tomMid: return 0.18;
@@ -195,7 +195,8 @@ void DrumSynth::trigger (int piece, float velocity) noexcept
             case splash: setupModes (v, 800.0, 44, 0.55, 0.03, md * 0.4, 0.22, false); v.modeGain = 0.14f; break;
             case china:  setupModes (v, 350.0, 46, 0.6, 0.03, md * 0.35, 0.2, false); v.modeGain = 0.16f; break;
             case ride:   setupModes (v, 600.0, 40, 0.55, 0.08, md * 0.3, 0.2, false); v.modeGain = 0.14f; break;
-            case hhClosed: case hhPedal: case hhOpen: setupModes (v, 1500.0, 30, 0.55, 0.10, md, 0.05, false); v.modeGain = 0.26f; break;
+            case hhClosed: case hhPedal: setupModes (v, 1900.0, 40, 0.5, 0.03, md * 0.5, 0.2, false); v.modeGain = 0.12f; break;   // a click, not tones
+            case hhOpen: setupModes (v, 1900.0, 44, 0.5, 0.03, md * 0.4, 0.2, false); v.modeGain = 0.14f; break;   // a wash, not tones
             case tomHigh: setupModes (v, 185.0, 8, 0, 0, md, 0, true); v.modeGain = 1.0f; break;
             case tomMid:  setupModes (v, 145.0, 8, 0, 0, md, 0, true); v.modeGain = 1.0f; break;
             case tomLow:  setupModes (v, 112.0, 8, 0, 0, md, 0, true); v.modeGain = 1.0f; break;
@@ -331,14 +332,21 @@ bool DrumSynth::sampleMetal (Voice& v, float& out) noexcept
             out = x / (1.0f + 0.5f * std::abs (x)) * 1.15f;   // soft saturation: warm, not clipped
             return true;
         }
+        case hhOpen:
         case hhClosed:
         case hhPedal:
-        case hhOpen:
         {
-            const float tick = v.f1.process (noise()).hp * (float) std::exp (-t / 0.0025) * 0.9f;
-            const float sizzle = v.f2.process (noise()).bp * env * 0.35f;
-            const float x = modalSum (v) * (v.piece == hhPedal ? 1.5f : 2.2f) + tick + sizzle;
-            out = std::tanh (1.2f * x);
+            // like the cymbals: shaped noise (body + sizzle) ring-modulated by short partials, so it hisses and sizzles instead of ringing;
+            // the closed and pedal hats are the same sound cut down to a tick: mostly the stick's click
+            const bool open = v.piece == hhOpen;
+            const float n1 = noise();
+            const float lo = v.f1.process (n1).hp, hi = v.f2.process (noise()).bp;
+            const float diff = n1 - (float) v.sinePhase2; v.sinePhase2 = n1;
+            const float modes = modalSum (v);
+            const float envHi = (float) std::exp (-t / (d * 0.5));
+            const float click = diff * (float) std::exp (-t / (open ? 0.003 : 0.0016)) * (open ? 0.9f : 1.9f);
+            const float x = lo * env * (open ? 0.7f : 0.45f) + hi * envHi * (open ? 0.9f : 0.6f) + lo * modes * (open ? 2.2f : 1.6f) + click;
+            out = std::tanh ((open ? 1.4f : 1.8f) * x) * (v.piece == hhPedal ? 0.65f : 0.9f);
             return true;
         }
         case crash:
