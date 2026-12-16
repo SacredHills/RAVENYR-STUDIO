@@ -69,6 +69,11 @@ private:
         const juce::AudioBuffer<float>* sample = nullptr;
         int samplePos = 0;
         bool metal = false;   // this hit plays the Metal sound set
+        // modal bank (Metal set cymbals, hats, tom overtones): each mode is a decaying complex oscillator z <- z * (c + is)
+        static constexpr int maxModes = 48;
+        std::array<double, maxModes> zr {}, zi {}, cr {}, ci {};
+        int nModes = 0;
+        float modeGain = 1.0f;
     };
 
     double sr = 48000.0;
@@ -83,6 +88,8 @@ private:
         if (v > p.load (std::memory_order_relaxed)) p.store (v, std::memory_order_relaxed);
     }
     float sample (Voice&) noexcept;
-    bool sampleMetal (Voice&, float& out) noexcept;   // false: this piece sounds the same in both sets
+    bool sampleMetal (Voice&, float& out) noexcept;
+    void setupModes (Voice&, double f0, int count, double spread, double tilt, double decay, double highDecay, bool membrane) noexcept;
+    static float modalSum (Voice&) noexcept;   // false: this piece sounds the same in both sets
 };
 } // namespace ff

@@ -322,7 +322,7 @@ struct DrumTests : juce::UnitTest
                     differs = differs || std::abs (m.getSample (0, i) - c.getSample (0, i)) > 1.0e-4f;
                 }
                 expect (finite, "finite");
-                if (piece == d::sideStick || piece == d::clap || piece == d::rideBell || piece == d::cowbell) expect (! differs, "shared sound");
+                if (piece == d::sideStick || piece == d::clap || piece == d::cowbell) expect (! differs, "shared sound");
                 else expect (differs, juce::String (d::pieceInfo (piece).name) + " has its own metal sound");
                 expect (peak (m, (int) (11.9 * sr), m.getNumSamples()) < 0.01f, "has ended");
             }
